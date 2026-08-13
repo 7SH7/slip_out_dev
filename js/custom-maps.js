@@ -15,6 +15,7 @@
   const WORLD_BOUNDS = { minX: 160, maxX: 8440, minY: 250, maxY: 1350 };
   const OBJECT_TYPES = new Set(['checkpoint', 'pillar', 'bumper', 'rotor', 'shockwave', 'laser', 'gate', 'boost', 'hole', 'enemy']);
   const FLOOR_TYPES = new Set(['safe', 'ice', 'black']);
+  const TAG_TYPES = new Set(['beginner', 'precision', 'coop', 'trap', 'short']);
   const SAFE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
   const status = { storageMode: 'memory', lastStorageError: null };
 
@@ -116,13 +117,16 @@
     if (!/^(?:cm|draft|shared)_[a-z0-9_-]{3,63}$/i.test(id)) return null;
     const verified = value.verified === true || (finite(value.seed) && !value.layout);
     if (options.requireVerified && !verified) return null;
-    const result = { id, name, difficulty, createdAt, verified, layout };
+    const tags = Array.isArray(value.tags) ? [...new Set(value.tags.filter(tag => TAG_TYPES.has(tag)))].slice(0, 3) : [];
+    const result = { id, name, difficulty, createdAt, verified, tags, layout };
     if (verified) result.verifiedAt = typeof value.verifiedAt === 'string' && !Number.isNaN(Date.parse(value.verifiedAt)) ? new Date(value.verifiedAt).toISOString() : createdAt;
     return options.freeze ? Object.freeze(result) : result;
   }
 
   function validateLayout(value) {
-    const layout = normalizeLayout(value);
+    // Newly authored maps never receive an implicit full-world floor. The
+    // normalizeLayout fallback is retained only for reading legacy saved maps.
+    const layout = normalizeLayout(value && { ...value, floors: Array.isArray(value.floors) ? value.floors : [] });
     if (!layout) return { valid: false, message: '시작점과 종료 존을 맵 위에 지정해 주세요.' };
     if (!layout.floors.length) return { valid: false, message: '바닥이 없습니다. 바닥 도구로 길을 먼저 배치해 주세요.' };
     const hasFloor = pointValue => layout.floors.some(floor => pointValue.x >= floor.x && pointValue.x <= floor.x + floor.w && pointValue.y >= floor.y && pointValue.y <= floor.y + floor.h);
@@ -150,6 +154,7 @@
 
   let progress = normalizeProgress(storageRead(PROGRESS_KEY, { fullClears: 0, clearedRuns: [] }));
   let maps = normalizeMaps(storageRead(MAPS_KEY, []));
+  let adminAccess = false;
   function normalizeReview(value) {
     if (!value || !Number.isInteger(Number(value.rating)) || Number(value.rating) < 1 || Number(value.rating) > 5) return null;
     const createdAt = typeof value.createdAt === 'string' && !Number.isNaN(Date.parse(value.createdAt)) ? new Date(value.createdAt).toISOString() : new Date().toISOString();
@@ -169,8 +174,13 @@
   const persistMaps = () => storageWrite(MAPS_KEY, maps);
   const persistProgress = () => storageWrite(PROGRESS_KEY, progress);
   const persistReviews = () => storageWrite(REVIEWS_KEY, reviews);
-  const isUnlocked = () => progress.fullClears >= UNLOCK_CLEAR_COUNT;
-  const unlockProgress = () => ({ fullClears: progress.fullClears, requiredClears: UNLOCK_CLEAR_COUNT, remainingClears: Math.max(0, UNLOCK_CLEAR_COUNT - progress.fullClears), unlocked: isUnlocked() });
+  const isUnlocked = () => adminAccess || progress.fullClears >= UNLOCK_CLEAR_COUNT;
+  const unlockProgress = () => ({
+    fullClears: progress.fullClears, requiredClears: UNLOCK_CLEAR_COUNT,
+    remainingClears: adminAccess ? 0 : Math.max(0, UNLOCK_CLEAR_COUNT - progress.fullClears),
+    unlocked: isUnlocked(), adminAccess
+  });
+  const setAdminAccess = value => { adminAccess = value === true; return unlockProgress(); };
 
   function recordFullClear(runId) {
     const before = isUnlocked();
@@ -204,7 +214,7 @@
     const candidate = {
       id: makeId('draft', String(input.name || ''), validation.layout, createdAt),
       name: String(input.name || '').trim(), difficulty: Number(input.difficulty), createdAt,
-      verified: false, layout: validation.layout
+      verified: false, tags: Array.isArray(input.tags) ? input.tags : [], layout: validation.layout
     };
     const draft = normalizedMap(candidate);
     if (!draft) throw Object.assign(new TypeError('맵 이름(1~30자)과 난이도(1~5)를 확인해 주세요.'), { code: 'INVALID_CUSTOM_MAP' });
@@ -236,7 +246,11 @@
     if (changes.layout !== undefined && JSON.stringify(normalizeLayout(changes.layout)) !== JSON.stringify(maps[index].layout)) {
       throw Object.assign(new Error('배치를 수정한 맵은 다시 테스트 클리어해야 합니다.'), { code: 'CUSTOM_MAP_REVERIFY_REQUIRED' });
     }
-    const map = normalizedMap({ ...maps[index], name: changes.name === undefined ? maps[index].name : String(changes.name).trim(), difficulty: changes.difficulty === undefined ? maps[index].difficulty : Number(changes.difficulty) }, { requireVerified: true });
+    const map = normalizedMap({
+      ...maps[index], name: changes.name === undefined ? maps[index].name : String(changes.name).trim(),
+      difficulty: changes.difficulty === undefined ? maps[index].difficulty : Number(changes.difficulty),
+      tags: changes.tags === undefined ? maps[index].tags : changes.tags
+    }, { requireVerified: true });
     if (!map) throw new TypeError('맵 이름과 난이도를 확인해 주세요.');
     maps[index] = map; persistMaps(); return copy(map);
   }
@@ -327,9 +341,9 @@
 
   global.CustomMapStore = Object.freeze({
     VERSION, UNLOCK_CLEAR_COUNT, SAFE_ALPHABET, WORLD_BOUNDS, MAX_OBJECTS, MAX_FLOORS,
-    getStatus, getUnlockProgress: unlockProgress, isUnlocked, recordFullClear,
+    getStatus, getUnlockProgress: unlockProgress, isUnlocked, setAdminAccess, recordFullClear,
     recordResult: result => result?.fullClear === true ? recordFullClear(result.runId) : { ...unlockProgress(), counted: false, newlyUnlocked: false },
     list, get, create, createDraft, registerVerified, update, remove, validateMap, validateLayout, serialize, deserialize, generate,
-    getRating, addReview
+    getRating, addReview, TAG_TYPES: Object.freeze([...TAG_TYPES])
   });
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -7,7 +7,7 @@ const installTransportMock = `(() => {
     const url = typeof resource === 'string' ? resource : resource?.url;
     if (url !== '/api/maps') return nativeFetch(resource, options);
     const body = options.body ? JSON.parse(options.body) : null;
-    const payload = body?.action === 'publish' ? { code: body.code } : body?.action === 'report' ? { counted: true } : body?.action === 'rate' ? { rating: body.rating } : { maps: [] };
+    const payload = body?.action === 'publish' ? { code: body.code } : body?.action === 'report' ? { counted: true } : body?.action === 'rate' ? { rating: body.rating } : body?.action === 'stats' ? { counted: true } : { maps: [] };
     return Promise.resolve(new Response(JSON.stringify(payload), { status: body?.action === 'publish' ? 201 : 200, headers: { 'Content-Type': 'application/json' } }));
   };
   window.TrysteroP2P = {
@@ -131,7 +131,7 @@ try {
   await Promise.all([host.evaluate(installTransportMock), guest.evaluate(installTransportMock)]);
   await host.evaluate(`(() => {
     CustomMapStore.recordFullClear('online-unlock-1'); CustomMapStore.recordFullClear('online-unlock-2'); CustomMapStore.recordFullClear('online-unlock-3');
-    const draft=CustomMapStore.createDraft({name:'ONLINE GRID',difficulty:3,layout:{spawn:{x:400,y:800},exit:{x:8200,y:800,r:118},objects:[{type:'pillar',x:1900,y:500},{type:'rotor',x:3900,y:1000},{type:'laser',x:6100,y:800}]}});
+    const draft=CustomMapStore.createDraft({name:'ONLINE GRID',difficulty:3,layout:{spawn:{x:400,y:800},exit:{x:8200,y:800,r:118},floors:[80,1600,3120,4640,6160,6920].map(x=>({x,y:350,w:1600,h:900,type:'ice'})),objects:[{type:'pillar',x:1900,y:500},{type:'rotor',x:3900,y:1000},{type:'laser',x:6100,y:800}]}});
     window.testOnlineCustomMap=CustomMapStore.registerVerified(draft,{fullClear:true,creatorTest:true,runId:'online-map-proof'});
   })()`);
   await Promise.all([
@@ -160,7 +160,24 @@ try {
   await waitFor(host, `window.__SLIP_OUT_DEBUG__.snapshot().state === 'playing'`, 12000, 'host game start');
   await waitFor(guest, `window.__SLIP_OUT_DEBUG__.snapshot().state === 'playing'`, 20000, 'guest game start');
   const guestRound = await guest.evaluate(`window.__SLIP_OUT_DEBUG__.snapshot()`);
-  if (guestRound.selectedMap !== 3 || guestRound.courseName !== '레이저 격납고' || guestRound.obstacleCounts.lasers < 6 || !guestRound.courseValidation.exit) throw new Error(`Selected room round was not synchronized (${JSON.stringify({map:guestRound.selectedMap,name:guestRound.courseName,obstacles:guestRound.obstacleCounts})}).`);
+  if (guestRound.selectedMap !== 3 || guestRound.courseName !== '레이저 격납고' || guestRound.obstacleCounts.lasers < 6 || guestRound.obstacleCounts.coopGates < 1 || !guestRound.courseValidation.exit) throw new Error(`Selected room round or co-op gates were not synchronized (${JSON.stringify({map:guestRound.selectedMap,name:guestRound.courseName,obstacles:guestRound.obstacleCounts})}).`);
+  const localHud = await Promise.all([
+    host.evaluate(`({own:!!document.getElementById('playerChip0'),team:!!document.getElementById('playerChip1'),view:document.getElementById('viewTeammateButton').classList.contains('is-visible')})`),
+    guest.evaluate(`({own:!!document.getElementById('playerChip1'),team:!!document.getElementById('playerChip0'),view:document.getElementById('viewTeammateButton').classList.contains('is-visible')})`)
+  ]);
+  if (!localHud.every(value => value.own && !value.team && value.view)) throw new Error(`HUD is not scoped to the local player (${JSON.stringify(localHud)}).`);
+  const cameraHold = await host.evaluate(`(() => {
+    players[0].x=600; players[0].y=800; players[1].x=3000; players[1].y=800; camera.x=600; camera.y=800; updateCamera(1);
+    const local=camera.x; document.getElementById('viewTeammateButton').dispatchEvent(new Event('pointerdown')); updateCamera(1); const teammate=camera.x;
+    document.getElementById('viewTeammateButton').dispatchEvent(new Event('pointerup')); const released=teammateViewSlot;
+    players[0].x=players[1].x=430; players[0].y=774; players[1].y=826;
+    return {local,teammate,released};
+  })()`);
+  if (!(cameraHold.teammate > cameraHold.local + 1000) || cameraHold.released !== null) throw new Error(`Hold-to-view teammate camera failed (${JSON.stringify(cameraHold)}).`);
+  await guest.evaluate(`sendTeamPing('help')`);
+  await waitFor(host, `window.__SLIP_OUT_DEBUG__.snapshot().engagement.pings.some(ping => ping.type === 'help' && ping.playerId === 1)`, 6000, 'non-verbal team ping');
+  const coopGate = await host.evaluate(`(() => { const gate=coopGates[0]; players[0].x=gate.padA.x; players[0].y=gate.padA.y; players[1].x=gate.padB.x; players[1].y=gate.padB.y; updateCoopGates(1.05); return {open:gate.open,combo:teamCombo}; })()`);
+  if (!coopGate.open || coopGate.combo < 2) throw new Error(`Two-player synchronized gate did not open (${JSON.stringify(coopGate)}).`);
   await host.evaluate(`startCountdown=0`);
   await guest.evaluate(`dispatchEvent(new KeyboardEvent('keydown',{code:'KeyD'})); OnlineSession.tick(.04)`);
   await waitFor(host, `OnlineSession.debug().remoteInputs.some(item => item[0] === 1 && item[1].x > .9)`, 6000, 'remote input delivery');
@@ -177,11 +194,18 @@ try {
   await waitFor(host, `!window.__SLIP_OUT_DEBUG__.snapshot().players[1].downed`, 12000, 'player-owned revive choice');
   const revive = await host.evaluate(`window.__SLIP_OUT_DEBUG__.snapshot().players[1].reviveChoice`);
   if (revive !== 'checkpoint') throw new Error(`Guest revive choice was not authoritative (${revive}).`);
+  await host.evaluate(`players[1].lastGroundX=1210; players[1].lastGroundY=920; downPlayer(players[1],'online-trap'); beginReviveChoice(players[1],players[0]); OnlineSession.tick(.07)`);
+  await waitFor(guest, `window.__SLIP_OUT_DEBUG__.snapshot().players[1].downed && window.__SLIP_OUT_DEBUG__.snapshot().players[1].awaitingReviveChoice`, 12000, 'trap revive prompt');
+  await guest.evaluate(`document.querySelector('[data-revive-choice="KeyO"]').click()`);
+  await waitFor(host, `!window.__SLIP_OUT_DEBUG__.snapshot().players[1].downed && window.__SLIP_OUT_DEBUG__.snapshot().players[1].reviveChoice === 'core'`, 12000, 'safe core revive');
+  const trapRevive = await host.evaluate(`(() => { updateGame(.2); const p=window.__SLIP_OUT_DEBUG__.snapshot().players[1]; return {...p,onSurface:!!surfaceAt(players[1].x,players[1].y)}; })()`);
+  if (trapRevive.downed || !trapRevive.onSurface || trapRevive.reviveGrace <= 2) throw new Error(`Rescued player died again in the trap (${JSON.stringify(trapRevive)}).`);
   await host.evaluate(`players[1].lastGroundX=1500; players[1].lastGroundY=800; downPlayer(players[1],'online-timeout'); beginReviveChoice(players[1],players[0]); players[1].reviveChoiceRemaining=.02; updateGame(.03)`);
   const timeoutRevive = await host.evaluate(`window.__SLIP_OUT_DEBUG__.snapshot().players[1]`);
   if (timeoutRevive.downed || timeoutRevive.reviveChoice !== 'checkpoint') throw new Error(`Revive timeout did not choose the safe checkpoint (${JSON.stringify(timeoutRevive)}).`);
   await guest.evaluate(`OnlineSession.leaveRoom(false)`);
-  await waitFor(host, `window.__SLIP_OUT_DEBUG__.snapshot().players[1].disconnected && !document.getElementById('playerChip1') && OnlineSession.debug().roster.length === 1`, 12000, 'departed player removal');
+  await waitFor(host, `!window.__SLIP_OUT_DEBUG__.snapshot().players[1].disconnected && OnlineSession.debug().roster.length === 2 && document.getElementById('toast').textContent.includes('재접속')`, 5000, 'reconnect grace period');
+  await waitFor(host, `window.__SLIP_OUT_DEBUG__.snapshot().players[1].disconnected && !document.getElementById('playerChip1') && OnlineSession.debug().roster.length === 1`, 16000, 'departed player removal after reconnect grace');
   const departureToast = await host.evaluate(`document.getElementById('toast').textContent`);
   if (!departureToast.includes('P2') || !departureToast.includes('나갔습니다')) throw new Error(`Player departure notice was not shown (${departureToast}).`);
 
@@ -204,9 +228,11 @@ try {
   await waitFor(guest, `window.__SLIP_OUT_DEBUG__.snapshot().state === 'results' && !document.getElementById('customReviewForm').classList.contains('is-hidden')`, 12000, 'guest custom review prompt');
   await guest.evaluate(`document.querySelector('[data-review-rating="4"]').click(); document.getElementById('customReviewForm').requestSubmit()`);
   await waitFor(host, `CustomMapStore.getRating(window.testOnlineCustomMap).count > ${hostReviewCount}`, 12000, 'P2P custom review delivery');
+  await host.evaluate(`OnlineSession.leaveRoom(false)`);
+  await waitFor(guest, `OnlineSession.debug().role === 'host' && OnlineSession.debug().assignedSlot === 1`, 9000, 'automatic host migration');
   if (host.errors.length || guest.errors.length) throw new Error(`Browser errors: ${[...host.errors, ...guest.errors].join(' | ')}`);
 
-  console.log(JSON.stringify({ ok: true, transport: 'deterministic-browser-mock', codeLength: code.length, peers: 2, selectedRoomRound: guestRound.selectedMap + 1, remoteInput: true, hostAuthoritative: true, reviveContactFeedback: true, reviveCountdown: 5, playerOwnedRevive: revive, timeoutFallback: timeoutRevive.reviveChoice, departedPlayerRemoved: true, authoredCustomMapSynced: true, p2pReviewDelivered: true }));
+  console.log(JSON.stringify({ ok: true, transport: 'deterministic-browser-mock', codeLength: code.length, peers: 2, selectedRoomRound: guestRound.selectedMap + 1, remoteInput: true, hostAuthoritative: true, localPlayerCamera: true, holdToViewTeammate: true, nonVerbalPing: true, coopSyncGate: true, reviveContactFeedback: true, reviveCountdown: 5, playerOwnedRevive: revive, trapSafeRevive: true, timeoutFallback: timeoutRevive.reviveChoice, reconnectGrace: true, departedPlayerRemoved: true, authoredCustomMapSynced: true, p2pReviewDelivered: true, hostMigration: true }));
 } finally {
   await Promise.race([host.call('Browser.close').catch(() => {}), sleep(3000)]);
   host.close(); guest.close();

@@ -5,7 +5,12 @@ const STATE_PATH = 'community/state.json';
 const MAX_COMMUNITY_MAPS = 300;
 const MAX_RATINGS_PER_MAP = 2000;
 const MAX_REPORTS_PER_MAP = 200;
+const MAX_STATS_RUNS_PER_MAP = 2000;
+const MAX_DEATH_CELLS_PER_MAP = 300;
 const EMPTY_STATE = () => ({ version: 1, maps: {} });
+const FLOOR_TYPES = new Set(['safe', 'ice', 'black']);
+const OBJECT_TYPES = new Set(['checkpoint', 'pillar', 'bumper', 'rotor', 'shockwave', 'laser', 'gate', 'boost', 'hole', 'enemy']);
+const TAG_TYPES = new Set(['beginner', 'precision', 'coop', 'trap', 'short']);
 
 function conflict(error) {
   const value = `${error?.statusCode || ''} ${error?.message || error}`.toLowerCase();
@@ -82,13 +87,28 @@ function validPoint(value) {
   return value && Number.isFinite(Number(value.x)) && Number.isFinite(Number(value.y));
 }
 
+function pointInWorld(value) {
+  return validPoint(value) && Number(value.x) >= 80 && Number(value.x) <= 8520 && Number(value.y) >= 180 && Number(value.y) <= 1420;
+}
+
 export function validateSharedMap(value) {
   if (!value || value.verified !== true || typeof value.name !== 'string' || !value.name.trim() || value.name.length > 30) return null;
   if (!Number.isInteger(Number(value.difficulty)) || value.difficulty < 1 || value.difficulty > 5) return null;
-  if (!value.layout || !validPoint(value.layout.spawn) || !validPoint(value.layout.exit)) return null;
+  if (!/^(?:cm|draft|shared)_[a-z0-9_-]{3,63}$/i.test(String(value.id || ''))) return null;
+  if (!value.createdAt || Number.isNaN(Date.parse(value.createdAt))) return null;
+  if (!value.layout || !pointInWorld(value.layout.spawn) || !pointInWorld(value.layout.exit)) return null;
   if (!Array.isArray(value.layout.floors) || !value.layout.floors.length || value.layout.floors.length > 64) return null;
   if (!Array.isArray(value.layout.objects) || value.layout.objects.length > 80) return null;
-  const encoded = JSON.stringify(value);
+  if (!value.layout.floors.every(floor => FLOOR_TYPES.has(floor?.type) && ['x', 'y', 'w', 'h'].every(key => Number.isFinite(Number(floor[key])))
+    && Number(floor.w) >= 200 && Number(floor.w) <= 8440 && Number(floor.h) >= 200 && Number(floor.h) <= 1240
+    && Number(floor.x) >= 80 && Number(floor.y) >= 180 && Number(floor.x) + Number(floor.w) <= 8520 && Number(floor.y) + Number(floor.h) <= 1420)) return null;
+  if (!value.layout.objects.every(object => OBJECT_TYPES.has(object?.type) && pointInWorld(object))) return null;
+  const supported = point => value.layout.floors.some(floor => Number(point.x) >= Number(floor.x) && Number(point.x) <= Number(floor.x) + Number(floor.w)
+    && Number(point.y) >= Number(floor.y) && Number(point.y) <= Number(floor.y) + Number(floor.h));
+  if (!supported(value.layout.spawn) || !supported(value.layout.exit) || Number(value.layout.exit.x) - Number(value.layout.spawn.x) < 1200) return null;
+  const tags = Array.isArray(value.tags) ? [...new Set(value.tags.filter(tag => TAG_TYPES.has(tag)))].slice(0, 3) : [];
+  const sanitized = { ...value, tags };
+  const encoded = JSON.stringify(sanitized);
   if (encoded.length > 40000) return null;
   return JSON.parse(encoded);
 }
@@ -96,11 +116,26 @@ export function validateSharedMap(value) {
 function publicMap(code, entry) {
   const ratings = Object.values(entry.ratings || {}).filter(rating => Number.isInteger(rating) && rating >= 1 && rating <= 5);
   const average = ratings.length ? ratings.reduce((sum, rating) => sum + rating, 0) / ratings.length : 0;
+  const stats = entry.stats || {};
+  const plays = Math.max(0, Number(stats.plays) || 0), clears = Math.max(0, Number(stats.clears) || 0);
+  const deathHotspots = Object.entries(stats.deathCells || {})
+    .map(([cell, count]) => {
+      const [x, y] = cell.split(',').map(Number);
+      return { x, y, count: Math.max(0, Number(count) || 0) };
+    })
+    .filter(item => Number.isFinite(item.x) && Number.isFinite(item.y) && item.count > 0)
+    .sort((a, b) => b.count - a.count).slice(0, 12);
   return {
     ...entry.map,
     communityCode: code,
     rating: { average: Number(average.toFixed(1)), count: ratings.length },
-    reportCount: Object.keys(entry.reports || {}).length
+    reportCount: Object.keys(entry.reports || {}).length,
+    analytics: {
+      plays, clears, clearRate: plays ? Math.round((clears / plays) * 100) : 0,
+      averageTime: clears ? Number((Math.max(0, Number(stats.totalTime) || 0) / clears).toFixed(1)) : 0,
+      averageRetries: clears ? Number((Math.max(0, plays - clears) / clears).toFixed(1)) : Math.max(0, plays - clears),
+      deathHotspots
+    }
   };
 }
 
@@ -148,6 +183,40 @@ export async function reportMap(codeValue, clientValue) {
     if (counted && Object.keys(entry.reports).length >= MAX_REPORTS_PER_MAP) throw new Error('이 맵의 신고 저장 한도에 도달했습니다.');
     entry.reports[clientId] = new Date().toISOString();
     return { code, counted };
+  });
+}
+
+export async function recordMapStats(codeValue, clientValue, runValue, resultValue = {}) {
+  const code = cleanCode(codeValue), clientId = clientKey(clientValue);
+  const runId = String(runValue || '').replace(/[^a-z0-9_-]/gi, '').slice(0, 80);
+  if (runId.length < 6) throw new Error('런 식별값이 올바르지 않습니다.');
+  const runKey = `r_${crypto.createHash('sha256').update(`${clientId}:${runId}`).digest('hex').slice(0, 32)}`;
+  const full = resultValue.full === true;
+  const time = Math.max(0, Math.min(86400, Number(resultValue.time) || 0));
+  const deaths = Array.isArray(resultValue.deaths) ? resultValue.deaths.slice(0, 40) : [];
+  return changeState(state => {
+    const entry = state.maps[code];
+    if (!entry) throw new Error('맵을 찾을 수 없습니다.');
+    entry.statRuns ||= {};
+    if (entry.statRuns[runKey]) return { code, counted: false };
+    if (Object.keys(entry.statRuns).length >= MAX_STATS_RUNS_PER_MAP) {
+      const oldest = Object.entries(entry.statRuns).sort((a, b) => String(a[1]).localeCompare(String(b[1]))).slice(0, 100);
+      oldest.forEach(([key]) => delete entry.statRuns[key]);
+    }
+    entry.statRuns[runKey] = new Date().toISOString();
+    entry.stats ||= { plays: 0, clears: 0, totalTime: 0, deathCells: {} };
+    entry.stats.plays = Math.max(0, Number(entry.stats.plays) || 0) + 1;
+    entry.stats.clears = Math.max(0, Number(entry.stats.clears) || 0) + (full ? 1 : 0);
+    entry.stats.totalTime = Math.max(0, Number(entry.stats.totalTime) || 0) + time;
+    entry.stats.deathCells ||= {};
+    deaths.forEach(point => {
+      const x = Math.round(Math.max(0, Math.min(8600, Number(point?.x) || 0)) / 200) * 200;
+      const y = Math.round(Math.max(0, Math.min(1600, Number(point?.y) || 0)) / 200) * 200;
+      const key = `${x},${y}`;
+      if (!(key in entry.stats.deathCells) && Object.keys(entry.stats.deathCells).length >= MAX_DEATH_CELLS_PER_MAP) return;
+      entry.stats.deathCells[key] = Math.max(0, Number(entry.stats.deathCells[key]) || 0) + 1;
+    });
+    return { code, counted: true };
   });
 }
 

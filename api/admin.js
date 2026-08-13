@@ -45,6 +45,12 @@ function authenticated(req) {
   return Number(expires) > Date.now() && safeEqual(given, signature(expires));
 }
 
+function queryAction(req) {
+  if (typeof req.query?.action === 'string') return req.query.action;
+  try { return new URL(req.url || '/', 'https://slip-out.local').searchParams.get('action') || ''; }
+  catch { return ''; }
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -70,6 +76,7 @@ export default async function handler(req, res) {
   }
   if (!authenticated(req)) return res.status(401).json({ error: '관리자 로그인이 필요합니다.' });
   try {
+    if (req.method === 'GET' && queryAction(req) === 'status') return res.status(200).json({ authenticated: true });
     if (req.method === 'GET') return res.status(200).json({ maps: await getCommunityMaps() });
     if (req.method === 'DELETE') {
       const maps = await getCommunityMaps();

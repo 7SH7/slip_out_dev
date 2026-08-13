@@ -217,28 +217,40 @@ const BASE_FLOORS = [
   let floors = [], holes = [], boostPads = [], slowPads = [], checkpoints = [];
   let pillars = [], rotors = [], movers = [], gates = [], launchers = [], collapseTiles = [];
   let winds = [], shockwaves = [], lasers = [], bumpers = [];
+  let coopGates = [];
   let exit = { ...BASE_EXIT };
   let currentCourse = COURSE_PRESETS[0];
   let selectedCustomMap = null;
+  // The five courses introduce the shared obstacle set progressively instead of
+  // stacking every mechanic on the first run.
+  const BASE_HAZARD_BUDGETS = [
+    { pillars: 6, rotors: 2, movers: 2, gates: 1, launchers: 1, collapse: 6 },
+    { pillars: 8, rotors: 3, movers: 3, gates: 2, launchers: 2, collapse: 8 },
+    { pillars: 9, rotors: 3, movers: 4, gates: 2, launchers: 3, collapse: 10 },
+    { pillars: 10, rotors: 4, movers: 5, gates: 3, launchers: 4, collapse: 12 },
+    { pillars: 10, rotors: 4, movers: 5, gates: 3, launchers: 4, collapse: 12 }
+  ];
 
   function configureCourse(index) {
     selectedCustomMap = null;
     selectedMap = clamp(Number(index) || 0, 0, COURSE_PRESETS.length - 1);
     currentCourse = COURSE_PRESETS[selectedMap];
     const extras = COURSE_HAZARDS[selectedMap];
+    const budget = BASE_HAZARD_BUDGETS[selectedMap];
     floors = copyList(COURSE_FLOORS[selectedMap]);
     holes = copyList(COURSE_HOLES[selectedMap]);
     checkpoints = copyList(BASE_CHECKPOINTS);
     boostPads = copyList([...BASE_BOOST_PADS, ...extras.boostPads]);
     slowPads = copyList([...BASE_SLOW_PADS, ...extras.slowPads]);
-    pillars = copyList([...BASE_PILLARS, ...extras.pillars]);
-    rotors = copyList([...BASE_ROTORS, ...extras.rotors]);
-    movers = copyList([...BASE_MOVERS, ...extras.movers]);
-    gates = copyList([...BASE_GATES, ...extras.gates]);
-    launchers = copyList([...BASE_LAUNCHERS, ...extras.launchers]);
-    collapseTiles = copyList([...BASE_COLLAPSE_TILES, ...extras.collapse]);
+    pillars = copyList([...BASE_PILLARS.slice(0, budget.pillars), ...extras.pillars]);
+    rotors = copyList([...BASE_ROTORS.slice(0, budget.rotors), ...extras.rotors]);
+    movers = copyList([...BASE_MOVERS.slice(0, budget.movers), ...extras.movers]);
+    gates = copyList([...BASE_GATES.slice(0, budget.gates), ...extras.gates]);
+    launchers = copyList([...BASE_LAUNCHERS.slice(0, budget.launchers), ...extras.launchers]);
+    collapseTiles = copyList([...BASE_COLLAPSE_TILES.slice(0, budget.collapse), ...extras.collapse]);
     winds = copyList(extras.winds); shockwaves = copyList(extras.shockwaves);
     lasers = copyList(extras.lasers); bumpers = copyList(extras.bumpers);
+    coopGates = [];
     exit = { ...BASE_EXIT };
     document.documentElement.style.setProperty('--map-accent', currentCourse.accent);
     if (ui.mapDifficulty) ui.mapDifficulty.textContent = `난이도 ${currentCourse.difficulty} / 5`;
@@ -282,6 +294,7 @@ const BASE_FLOORS = [
     shockwaves = copyList(hazard.shockwaves);
     lasers = copyList(hazard.lasers);
     bumpers = copyList(hazard.bumpers);
+    coopGates = [];
     exit = { ...generated.exit };
     document.documentElement.style.setProperty('--map-accent', currentCourse.accent);
     if (ui.mapDifficulty) ui.mapDifficulty.textContent = `CUSTOM · 난이도 ${map.difficulty}`;
@@ -300,7 +313,7 @@ const BASE_FLOORS = [
       description: '이동·점프·부스터·브레이크를 직접 익히는 첫 플레이 연습장',
       brief: '바닥 안내를 따라 네 가지 기본 조작을 모두 사용하세요',
       zoneNames: ['이동', '점프', '부스터', '브레이크', '준비 완료'],
-      objectives: ['WASD 또는 방향키로 움직여 보세요', '점프 키를 눌러 보세요', '부스터를 사용해 가속하세요', '브레이크로 관성을 줄이세요', '첫 라운드를 시작할 준비가 끝났습니다'],
+      objectives: ['WASD 또는 방향키로 움직여 보세요', '점프 키를 눌러 보세요', '부스터를 사용해 가속하세요', '브레이크로 관성을 줄이세요', '메인 화면으로 돌아갈 준비가 끝났습니다'],
       enemies: []
     };
     floors = [
@@ -312,6 +325,7 @@ const BASE_FLOORS = [
     checkpoints = [{ x: 430, y: 800, zone: 0 }];
     pillars = []; rotors = []; movers = []; gates = []; launchers = []; collapseTiles = [];
     winds = []; shockwaves = []; lasers = []; bumpers = [];
+    coopGates = [];
     exit = { x: 2050, y: 800, r: 118 };
     document.documentElement.style.setProperty('--map-accent', currentCourse.accent);
     if (ui.mapValue) ui.mapValue.textContent = 'TR';
@@ -319,4 +333,44 @@ const BASE_FLOORS = [
 
   function configureSelectedCourse() {
     return selectedCustomMap ? configureCustomCourse(selectedCustomMap) : configureCourse(selectedMap);
+  }
+
+  function configureCoopGates(playerCount) {
+    coopGates = [];
+    if (selectedCustomMap || Number(playerCount) < 2) return coopGates;
+    const startX = checkpoints[0]?.x || 430, endX = exit.x;
+    for (const [gateIndex, ratio] of [.36, .69].entries()) {
+      const targetX = lerp(startX, endX, ratio);
+      const floor = floors
+        .filter(item => item.x > startX + 500 && item.x + item.w < endX - 180 && item.w >= 430 && item.h >= 360)
+        .sort((a, b) => Math.abs(a.x + a.w / 2 - targetX) - Math.abs(b.x + b.w / 2 - targetX))[0];
+      if (!floor) continue;
+      const gateX = floor.x + floor.w * .72;
+      coopGates.push({
+        id: gateIndex, x: gateX, y: floor.y + 18, w: 38, h: floor.h - 36,
+        padA: { x: floor.x + floor.w * .32, y: floor.y + floor.h * .3, r: 58 },
+        padB: { x: floor.x + floor.w * .32, y: floor.y + floor.h * .7, r: 58 },
+        progress: 0, open: false, justOpened: false
+      });
+    }
+    return coopGates;
+  }
+
+  function applyPartyTrapRound(roundValue) {
+    const round = clamp(Math.floor(Number(roundValue) || 0), 0, 12);
+    if (!round) return 0;
+    const startX = checkpoints[0]?.x || 430, endX = exit.x;
+    for (let index = 0; index < round; index++) {
+      const x = lerp(startX + 700, endX - 520, ((index * 7) % 11 + 1) / 12);
+      const floor = floors
+        .filter(item => x >= item.x + 60 && x <= item.x + item.w - 60)
+        .sort((a, b) => b.w * b.h - a.w * a.h)[0];
+      if (!floor) continue;
+      const y = floor.y + floor.h * (index % 2 ? .28 : .72);
+      if (index % 4 === 0) bumpers.push({ x, y, r: 47 + Math.min(10, round) });
+      else if (index % 4 === 1) rotors.push({ x, y, length: 300 + round * 12, width: 25, speed: (index % 2 ? -1 : 1) * (1.3 + round * .08), angle: index * .6 });
+      else if (index % 4 === 2) shockwaves.push({ x, y, period: Math.max(1.45, 2.7 - round * .08), maxRadius: Math.min(520, floor.h * .48), width: 19 + Math.min(8, round), phase: index * .31 });
+      else lasers.push({ x1: x, y1: floor.y + 25, x2: x, y2: floor.y + floor.h - 25, period: Math.max(1.5, 2.7 - round * .08), onFor: 1, phase: index * .27 });
+    }
+    return round;
   }

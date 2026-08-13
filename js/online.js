@@ -25,8 +25,10 @@ const OnlineSession = (() => {
     unlocked: $('customUnlocked'), progress: $('customClearProgress'), unlockLabel: $('customUnlockLabel'),
     menuButton: $('customMapsButton'), showCreator: $('showCustomCreatorButton'), form: $('customMapForm'),
     cancelCreator: $('cancelCustomCreatorButton'), name: $('customMapName'), difficulty: $('customMapDifficulty'),
+    search: $('customMapSearch'), sort: $('customMapSort'), tagFilter: $('customMapTagFilter'), floorWidth: $('customFloorWidth'), floorHeight: $('customFloorHeight'),
+    floorSizeHint: $('customFloorSizeHint'),
     list: $('customMapList'), editor: $('customMapEditor'), editorTools: $('customEditorTools'),
-    editorStatus: $('customEditorStatus'), undo: $('undoCustomEditButton'), clear: $('clearCustomEditButton')
+    editorStatus: $('customEditorStatus'), undo: $('undoCustomEditButton'), clear: $('clearCustomEditButton'), testCheckpoint: $('customTestCheckpoint')
   };
   const uiReview = {
     form: $('customReviewForm'), name: $('customReviewMapName'), stars: $('customReviewStars'),
@@ -70,6 +72,10 @@ const OnlineSession = (() => {
   let activeReviewRating = 0;
   let communityMaps = [];
   let communityLoading = false;
+  let analyticsPreviewMode = false;
+  let editorAnalyticsHotspots = [];
+  const disconnectTimers = new Map();
+  let hostRecoveryTimer = 0;
   const MIGRATED_MAPS_KEY = 'slip-out-community-migrated-v1';
 
   function communityClientId() {
@@ -149,7 +155,7 @@ const OnlineSession = (() => {
   }
 
   function applySettings(settings) {
-    selectedMode = settings.mode === 'extreme' ? 'extreme' : 'normal';
+    selectedMode = ['normal', 'extreme', 'party'].includes(settings.mode) ? settings.mode : 'normal';
     document.querySelectorAll('[data-mode]').forEach(button => button.classList.toggle('selected', button.dataset.mode === selectedMode));
     if (settings.mapType === 'custom') {
       const decoded = CustomMapStore.validateMap(settings.customMap) ? settings.customMap : CustomMapStore.deserialize(settings.customCode);
@@ -266,7 +272,7 @@ const OnlineSession = (() => {
     uiOnline.lobbyMap.textContent = mapLabel(roomSettings);
     uiOnline.players.innerHTML = Array.from({ length: capacity }, (_, slot) => {
       const member = roster.find(item => item.slot === slot);
-      const label = member ? (slot === 0 ? 'HOST' : `P${slot + 1}`) : 'WAITING';
+      const label = member ? (member.peerId === hostId ? `HOST · P${slot + 1}` : `P${slot + 1}`) : 'WAITING';
       return `<div class="lobby-player${member ? ' is-filled' : ''}" style="--player-color:${PLAYER_COLORS[slot]}"><i></i><b>${label}</b></div>`;
     }).join('');
     uiOnline.hostStart.classList.toggle('is-hidden', role !== 'host');
@@ -298,7 +304,16 @@ const OnlineSession = (() => {
   }
 
   function acceptPeer(peerId) {
-    if (role !== 'host' || peerSlots.has(peerId)) return;
+    if (role !== 'host') return;
+    if (peerSlots.has(peerId)) {
+      clearTimeout(disconnectTimers.get(peerId));
+      disconnectTimers.delete(peerId);
+      const slot = peerSlots.get(peerId);
+      actions.control.send({ type: 'welcome', hostId: selfId, slot, settings: roomSettings, capacity, public: isPublic, roster, resumed: true }, { target: peerId });
+      actions.control.send({ type: 'snapshotResume', snapshot: captureSnapshot() }, { target: peerId });
+      showToast(`P${slot + 1}님이 다시 연결되었습니다.`, 2.5);
+      return;
+    }
     const used = new Set(roster.map(item => item.slot));
     const slot = Array.from({ length: capacity - 1 }, (_, index) => index + 1).find(index => !used.has(index));
     if (slot == null || phase === 'playing') {
@@ -311,6 +326,47 @@ const OnlineSession = (() => {
     broadcastRoster();
   }
 
+  function finalizePeerLeave(peerId) {
+    const slot = peerSlots.get(peerId);
+    peerSlots.delete(peerId);
+    disconnectTimers.delete(peerId);
+    remoteInputs.delete(slot);
+    roster = roster.filter(item => item.peerId !== peerId);
+    if (phase === 'playing' && slot != null) {
+      removePlayerFromRun(slot);
+      actions?.control.send({ type: 'playerLeft', slot });
+      showToast(`P${slot + 1}님이 게임에서 나갔습니다.`, 3);
+    } else compactLobbySlots();
+    broadcastRoster();
+  }
+
+  function electMigratedHost(departedPeerId) {
+    clearTimeout(hostRecoveryTimer);
+    const departed = roster.find(item => item.peerId === departedPeerId);
+    roster = roster.filter(item => item.peerId !== departedPeerId);
+    if (departed?.slot != null && phase === 'playing') removePlayerFromRun(departed.slot);
+    const candidate = [...roster].sort((a, b) => a.slot - b.slot || a.peerId.localeCompare(b.peerId))[0];
+    if (!candidate) {
+      leaveRoom(false); returnToMenu(); showToast('남은 플레이어가 없어 채널을 종료했습니다.'); return;
+    }
+    hostId = candidate.peerId;
+    if (candidate.peerId !== selfId) {
+      setNetworkStatus(`방장 이관 중 · P${candidate.slot + 1}`, 'online');
+      showToast(`P${candidate.slot + 1}님에게 방장을 이관합니다.`, 3);
+      return;
+    }
+    role = 'host';
+    assignedSlot = candidate.slot;
+    peerSlots = new Map(roster.filter(item => item.peerId !== selfId).map(item => [item.peerId, item.slot]));
+    remoteInputs = new Map();
+    sequence = Math.max(sequence, lastSnapshotSeq + 1);
+    actions.control.send({ type: 'hostMigrated', hostId: selfId, slot: assignedSlot, roster, phase, settings: roomSettings, snapshot: phase === 'playing' ? captureSnapshot() : null });
+    if (departed?.slot != null) actions.control.send({ type: 'playerLeft', slot: departed.slot });
+    setNetworkStatus(`방장 이관 완료 · P${assignedSlot + 1}`, 'online');
+    showToast('연결을 이어받아 새 방장이 되었습니다.', 3);
+    renderLobby(); sendAdvert();
+  }
+
   function bindGameRoomHandlers() {
     actions = {
       control: gameRoom.makeAction('control'),
@@ -319,24 +375,26 @@ const OnlineSession = (() => {
     };
     gameRoom.onPeerJoin = peerId => {
       if (role === 'host') acceptPeer(peerId);
-      else actions.control.send({ type: 'hello' }, { target: peerId });
+      else {
+        if (peerId === hostId) { clearTimeout(hostRecoveryTimer); setNetworkStatus(`${roomCode} 채널 재연결됨`, 'online'); }
+        actions.control.send({ type: 'hello' }, { target: peerId });
+      }
     };
     gameRoom.onPeerLeave = peerId => {
       if (role === 'host') {
         const slot = peerSlots.get(peerId);
-        peerSlots.delete(peerId);
-        remoteInputs.delete(slot);
-        roster = roster.filter(item => item.peerId !== peerId);
         if (phase === 'playing' && slot != null) {
-          removePlayerFromRun(slot);
-          actions?.control.send({ type: 'playerLeft', slot });
-          showToast(`P${slot + 1}님이 게임에서 나갔습니다.`, 3);
-        } else compactLobbySlots();
-        broadcastRoster();
+          remoteInputs.set(slot, { x: 0, y: 0, jump: false, boost: false, brake: false });
+          actions?.control.send({ type: 'playerReconnecting', slot, seconds: 12 });
+          showToast(`P${slot + 1} 연결 끊김 · 12초 동안 재접속을 기다립니다.`, 3);
+          clearTimeout(disconnectTimers.get(peerId));
+          disconnectTimers.set(peerId, setTimeout(() => finalizePeerLeave(peerId), 12000));
+        } else finalizePeerLeave(peerId);
       } else if (peerId === hostId) {
-        leaveRoom(false);
-        returnToMenu();
-        showToast('방장 연결이 종료되어 채널에서 나왔습니다.');
+        setNetworkStatus('방장 재접속 대기 · 자동 이관 준비 중');
+        showToast('방장 연결 끊김 · 4초 후 자동 이관합니다.', 3);
+        clearTimeout(hostRecoveryTimer);
+        hostRecoveryTimer = setTimeout(() => electMigratedHost(peerId), 4000);
       }
     };
     actions.control.onMessage = (message, { peerId }) => handleControl(message, peerId);
@@ -419,6 +477,14 @@ const OnlineSession = (() => {
     if (!message || typeof message.type !== 'string') return;
     if (role === 'host') {
       if (message.type === 'hello') acceptPeer(peerId);
+      else if (message.type === 'teamPing') {
+        const slot = peerSlots.get(peerId);
+        const player = players[slot];
+        if (slot == null || !player || !['here', 'wait', 'help', 'nice'].includes(message.ping)) return;
+        const position = player.downed ? { x: player.coreX, y: player.coreY } : { x: player.x, y: player.y };
+        addTeamPing(message.ping, slot, position);
+        actions.control.send({ type: 'teamPingBroadcast', ping: message.ping, slot, position });
+      }
       else if (message.type === 'reviveChoice') {
         const slot = peerSlots.get(peerId);
         const player = players[slot];
@@ -440,7 +506,16 @@ const OnlineSession = (() => {
       }
       return;
     }
-    if (message.type === 'welcome') {
+    if (message.type === 'hostMigrated' && message.hostId === peerId) {
+      clearTimeout(hostRecoveryTimer);
+      hostId = peerId;
+      roster = Array.isArray(message.roster) ? message.roster : roster;
+      roomSettings = message.settings || roomSettings;
+      if (message.snapshot) applySnapshot(message.snapshot, true);
+      setNetworkStatus(`새 방장 연결됨 · P${Number(message.slot) + 1}`, 'online');
+      showToast(`P${Number(message.slot) + 1}님이 새 방장이 되었습니다.`, 3);
+      renderLobby();
+    } else if (message.type === 'welcome') {
       clearTimeout(connectingTimer);
       hostId = message.hostId || peerId;
       assignedSlot = message.slot;
@@ -450,6 +525,16 @@ const OnlineSession = (() => {
       roster = message.roster || [];
       setNetworkStatus(`${roomCode} 채널 연결됨 · P${assignedSlot + 1}`, 'online');
       renderLobby();
+      if (message.resumed) {
+        if (phase !== 'playing') {
+          phase = 'playing';
+          selectedPlayers = clamp(roster.length || 2, 2, 4);
+          applySettings(roomSettings);
+          startGame({ modifier: roomSettings?.modifier || 'none', partyRound: roomSettings?.partyRound || 0 });
+          uiOnline.screen.classList.remove('is-visible');
+        }
+        showToast('진행 중인 런에 다시 연결되었습니다.', 2.5);
+      }
     } else if (message.type === 'roster' && peerId === hostId) {
       roster = message.roster || roster;
       capacity = message.capacity || capacity;
@@ -458,6 +543,14 @@ const OnlineSession = (() => {
       const slot = clamp(Number(message.slot) || 0, 0, 3);
       removePlayerFromRun(slot);
       showToast(`P${slot + 1}님이 게임에서 나갔습니다.`, 3);
+    } else if (message.type === 'playerReconnecting' && peerId === hostId) {
+      const slot = clamp(Number(message.slot) || 0, 0, 3);
+      showToast(`P${slot + 1} 연결 복구 대기 · ${Number(message.seconds) || 12}초`, 3);
+    } else if (message.type === 'teamPingBroadcast' && peerId === hostId) {
+      const slot = clamp(Number(message.slot) || 0, 0, 3);
+      if (slot !== assignedSlot) addTeamPing(message.ping, slot, message.position);
+    } else if (message.type === 'snapshotResume' && peerId === hostId) {
+      if (message.snapshot) applySnapshot(message.snapshot, true);
     } else if (message.type === 'start' && peerId === hostId) {
       startGuestRun(message.settings, message.playerCount);
     } else if (message.type === 'result' && peerId === hostId) {
@@ -473,11 +566,18 @@ const OnlineSession = (() => {
 
   function startHostRun() {
     if (role !== 'host' || roster.length < 2) return;
+    if (roomSettings?.mode === 'extreme' && !extremeRulesSeen()) {
+      requestExtremeRulesStart(startHostRun, roomSettings.mode);
+      return;
+    }
     phase = 'playing';
     selectedPlayers = roster.length;
+    roomSettings = { ...roomSettings };
+    roomSettings.modifier = randomMutatorEnabled ? EngagementStore.randomModifier(`${roomCode}:${Date.now()}:${sequence}`) : 'none';
+    roomSettings.partyRound = selectedMode === 'party' ? (state === 'results' ? partyTrapRound + 1 : partyTrapRound) : 0;
     applySettings(roomSettings);
     actions.control.send({ type: 'start', settings: roomSettings, playerCount: selectedPlayers });
-    startGame();
+    startGame({ modifier: roomSettings.modifier, partyRound: roomSettings.partyRound });
     uiOnline.screen.classList.remove('is-visible');
     setNetworkStatus('온라인 런 진행 중', 'online');
   }
@@ -486,11 +586,12 @@ const OnlineSession = (() => {
     phase = 'playing';
     selectedPlayers = clamp(Number(playerCount) || roster.length || 2, 2, 4);
     applySettings(settings);
-    startGame();
+    startGame({ modifier: settings?.modifier || 'none', partyRound: settings?.partyRound || 0 });
     uiOnline.screen.classList.remove('is-visible');
     lastSnapshotSeq = 0;
     localProbe.previousInput = {};
     showToast(`P${assignedSlot + 1}로 온라인 런에 참가했습니다.`);
+    if (settings?.mode === 'extreme' && !extremeRulesSeen()) requestExtremeRulesStart(() => {}, settings.mode);
   }
 
   function sanitizeInput(input) {
@@ -501,9 +602,20 @@ const OnlineSession = (() => {
   }
 
   function getRemoteInput(slot) {
-    return role === 'host' && phase === 'playing' && slot > 0
+    return role === 'host' && phase === 'playing' && slot !== assignedSlot
       ? (remoteInputs.get(slot) || { x: 0, y: 0, jump: false, boost: false, brake: false })
       : null;
+  }
+
+  function sendPing(type) {
+    if (!actions || phase !== 'playing' || !['here', 'wait', 'help', 'nice'].includes(type)) return false;
+    if (role === 'guest' && hostId) actions.control.send({ type: 'teamPing', ping: type }, { target: hostId });
+    else if (role === 'host') {
+      const player = players[assignedSlot] || players[0];
+      const position = player?.downed ? { x: player.coreX, y: player.coreY } : player ? { x: player.x, y: player.y } : null;
+      actions.control.send({ type: 'teamPingBroadcast', ping: type, slot: assignedSlot, position });
+    }
+    return true;
   }
 
   function sendReviveChoice(code) {
@@ -523,7 +635,7 @@ const OnlineSession = (() => {
       exitActive, exitTimer, wipeTimer, escapeOrder: [...escapeOrder], state,
       players: players.map(player => ({
         id: player.id, color: player.color, x: player.x, y: player.y, vx: player.vx, vy: player.vy,
-        r: player.r, z: player.z, vz: player.vz, hp: player.hp, invulnerable: player.invulnerable,
+        r: player.r, z: player.z, vz: player.vz, hp: player.hp, invulnerable: player.invulnerable, reviveGrace: player.reviveGrace,
         brakeCharges: player.brakeCharges, brakeRegen: player.brakeRegen, brakeTimer: player.brakeTimer,
         jumpCooldown: player.jumpCooldown, jumpCooldownMax: player.jumpCooldownMax,
         boostCooldown: player.boostCooldown, boostCooldownMax: player.boostCooldownMax,
@@ -540,7 +652,8 @@ const OnlineSession = (() => {
       movers: movers.map(item => [item.x, item.y]),
       gates: gates.map(item => [!!item.open, !!item.warning]),
       lasers: lasers.map(item => [!!item.active, !!item.warning]),
-      collapse: collapseTiles.map(item => [item.state, item.timer])
+      collapse: collapseTiles.map(item => [item.state, item.timer]),
+      coopGates: coopGates.map(item => [item.progress, !!item.open])
     };
   }
 
@@ -584,6 +697,7 @@ const OnlineSession = (() => {
     if (Array.isArray(snapshot.gates)) snapshot.gates.forEach((value, index) => { if (gates[index]) [gates[index].open, gates[index].warning] = value; });
     if (Array.isArray(snapshot.lasers)) snapshot.lasers.forEach((value, index) => { if (lasers[index]) [lasers[index].active, lasers[index].warning] = value; });
     if (Array.isArray(snapshot.collapse)) snapshot.collapse.forEach((value, index) => { if (collapseTiles[index]) [collapseTiles[index].state, collapseTiles[index].timer] = value; });
+    if (Array.isArray(snapshot.coopGates)) snapshot.coopGates.forEach((value, index) => { if (coopGates[index]) [coopGates[index].progress, coopGates[index].open] = value; });
   }
 
   function tick(dt) {
@@ -616,8 +730,16 @@ const OnlineSession = (() => {
     const wasCreatorValidation = !!(validationDraft && selectedCustomMap?.id === validationDraft.id && role === 'offline');
     uiReview.form.classList.add('is-hidden');
     uiValidation.actions.classList.add('is-hidden');
+    $('nextCustomMapButton')?.classList.toggle('is-hidden', !selectedCustomMap?.verified || combinedCustomMaps().length < 2 || role !== 'offline');
+    if (selectedCustomMap?.verified && result?.runId) {
+      const code = selectedCustomMap.communityCode || CustomMapStore.serialize(selectedCustomMap);
+      communityRequest({
+        action: 'stats', code, clientId: communityClientId(), runId: result.runId,
+        result: { full: result.full === true, time: result.time, deaths: lastEngagementResult?.deaths || [] }
+      }).then(loadCommunityMaps).catch(() => {});
+    }
     if (wasCreatorValidation) {
-      if (result?.full) {
+      if (result?.full && !result?.runStartCheckpointIndex) {
         validationProof = { fullClear: true, creatorTest: true, runId: activeRunId };
         validationRegistered = null;
         ui.resultEyebrow.textContent = 'CREATOR TEST CLEARED';
@@ -628,8 +750,8 @@ const OnlineSession = (() => {
         uiValidation.publish.disabled = false;
       } else {
         ui.resultEyebrow.textContent = 'TEST NOT CLEARED';
-        ui.resultTitle.textContent = '아직 등록되지 않았습니다';
-        ui.resultSummary.textContent = '맵은 임시 테스트 상태입니다. 다시 도전해 직접 클리어하면 등록됩니다.';
+        ui.resultTitle.textContent = result?.full ? '구간 테스트 완료' : '아직 등록되지 않았습니다';
+        ui.resultSummary.textContent = result?.full ? '선택 구간은 통과했습니다. 처음부터 전체 테스트를 클리어해야 공유 등록할 수 있습니다.' : '맵은 임시 테스트 상태입니다. 다시 도전해 직접 클리어하면 등록됩니다.';
         ui.record.textContent = 'CREATOR CLEAR REQUIRED';
         uiValidation.actions.classList.remove('is-hidden');
         uiValidation.publish.disabled = true;
@@ -671,8 +793,11 @@ const OnlineSession = (() => {
     uiCustom.form.classList.remove('is-hidden');
     uiCustom.name.value = validationDraft.name;
     uiCustom.difficulty.value = String(validationDraft.difficulty);
+    document.querySelectorAll('input[name="customMapTag"]').forEach(input => { input.checked = (validationDraft.tags || []).includes(input.value); });
     editorLayout = JSON.parse(JSON.stringify(validationDraft.layout));
     editorHistory = [];
+    editorSelectedFloor = -1;
+    editorAnalyticsHotspots = [];
     validationProof = null;
     validationRegistered = null;
     renderCustomEditor();
@@ -733,21 +858,65 @@ const OnlineSession = (() => {
   let editorTool = 'spawn';
   let editorLayout = { spawn: null, exit: null, floors: [], objects: [] };
   let editorHistory = [];
+  let editorSelectedFloor = -1;
 
   const copyEditorLayout = () => JSON.parse(JSON.stringify(editorLayout));
   const snapEditor = value => Math.round(value / 100) * 100;
+
+  function editorFloorSize() {
+    const width = clamp(Math.round(Number(uiCustom.floorWidth.value) || 800), 200, 1600);
+    const height = clamp(Math.round(Number(uiCustom.floorHeight.value) || 400), 200, 900);
+    uiCustom.floorWidth.value = String(width);
+    uiCustom.floorHeight.value = String(height);
+    uiCustom.floorSizeHint.textContent = editorSelectedFloor >= 0
+      ? `선택 바닥 ${editorSelectedFloor + 1} · ${width}×${height} · 값을 바꾸면 즉시 적용됩니다`
+      : `새 바닥 크기 ${width}×${height} · 우클릭으로 지울 수 있습니다`;
+    return { width, height };
+  }
+
+  function selectEditorFloor(index) {
+    editorSelectedFloor = index >= 0 && index < editorLayout.floors.length ? index : -1;
+    const floor = editorLayout.floors[editorSelectedFloor];
+    if (floor) {
+      uiCustom.floorWidth.value = String(floor.w);
+      uiCustom.floorHeight.value = String(floor.h);
+    }
+    editorFloorSize();
+    renderCustomEditor();
+  }
+
+  function applySelectedFloorSize() {
+    const floor = editorLayout.floors[editorSelectedFloor];
+    const size = editorFloorSize();
+    if (!floor || (floor.w === size.width && floor.h === size.height)) return;
+    pushEditorHistory();
+    const centerX = floor.x + floor.w / 2;
+    const centerY = floor.y + floor.h / 2;
+    floor.w = size.width;
+    floor.h = size.height;
+    floor.x = clamp(Math.round(centerX - floor.w / 2), 80, 8520 - floor.w);
+    floor.y = clamp(Math.round(centerY - floor.h / 2), 180, 1420 - floor.h);
+    editorFloorSize();
+    renderCustomEditor();
+  }
 
   function resetCustomEditor() {
     editorTool = 'spawn';
     editorLayout = { spawn: null, exit: null, floors: [], objects: [] };
     editorHistory = [];
+    editorSelectedFloor = -1;
+    analyticsPreviewMode = false;
+    editorAnalyticsHotspots = [];
     selectEditorTool('spawn');
     renderCustomEditor();
   }
 
   function selectEditorTool(tool) {
     editorTool = tool;
+    if (tool !== 'floor-resize' && !tool.startsWith('floor-')) editorSelectedFloor = -1;
     uiCustom.editorTools.querySelectorAll('[data-editor-tool]').forEach(button => button.classList.toggle('selected', button.dataset.editorTool === tool));
+    editorFloorSize();
+    renderCustomEditor();
   }
 
   function pushEditorHistory() {
@@ -767,17 +936,21 @@ const OnlineSession = (() => {
     const candidates = [
       ...(editorLayout.spawn ? [{ kind: 'spawn', value: editorLayout.spawn }] : []),
       ...(editorLayout.exit ? [{ kind: 'exit', value: editorLayout.exit }] : []),
-      ...editorLayout.floors.map((value, index) => ({ kind: 'floor', value: { x: value.x + value.w / 2, y: value.y + value.h / 2 }, index })),
+      ...editorLayout.floors.map((value, index) => ({ kind: 'floor', value: { x: value.x + value.w / 2, y: value.y + value.h / 2 }, index, threshold: Math.max(value.w, value.h) * .55 })),
       ...editorLayout.objects.map((value, index) => ({ kind: 'object', value, index }))
     ];
     const nearest = candidates.reduce((best, item) => {
       const distance = Math.hypot(item.value.x - position.x, item.value.y - position.y);
       return !best || distance < best.distance ? { ...item, distance } : best;
     }, null);
-    if (!nearest || nearest.distance > (nearest.kind === 'floor' ? 460 : 230)) return false;
+    if (!nearest || nearest.distance > (nearest.threshold || 230)) return false;
     if (nearest.kind === 'spawn') editorLayout.spawn = null;
     else if (nearest.kind === 'exit') editorLayout.exit = null;
-    else if (nearest.kind === 'floor') editorLayout.floors.splice(nearest.index, 1);
+    else if (nearest.kind === 'floor') {
+      editorLayout.floors.splice(nearest.index, 1);
+      if (editorSelectedFloor === nearest.index) editorSelectedFloor = -1;
+      else if (editorSelectedFloor > nearest.index) editorSelectedFloor--;
+    }
     else editorLayout.objects.splice(nearest.index, 1);
     return true;
   }
@@ -788,14 +961,27 @@ const OnlineSession = (() => {
       if (!eraseEditorPoint(position)) editorHistory.pop();
     } else if (editorTool === 'spawn') editorLayout.spawn = position;
     else if (editorTool === 'exit') editorLayout.exit = { ...position, r: 118 };
+    else if (editorTool === 'floor-resize') {
+      editorHistory.pop();
+      let selected = -1;
+      for (let index = editorLayout.floors.length - 1; index >= 0; index--) {
+        if (pointInRect(position.x, position.y, editorLayout.floors[index])) { selected = index; break; }
+      }
+      selectEditorFloor(selected);
+      if (selected < 0) showToast('크기를 바꿀 바닥 안쪽을 선택하세요.');
+      return;
+    }
     else if (editorTool.startsWith('floor-')) {
       if (editorLayout.floors.length >= CustomMapStore.MAX_FLOORS) {
         editorHistory.pop(); showToast(`바닥 패치는 최대 ${CustomMapStore.MAX_FLOORS}개입니다.`);
       } else {
+        const size = editorFloorSize();
         editorLayout.floors.push({
-          x: clamp(position.x - 400, 80, 7720), y: clamp(position.y - 200, 180, 1020),
-          w: 800, h: 400, type: editorTool.slice(6), zone: 0
+          x: clamp(position.x - size.width / 2, 80, 8520 - size.width),
+          y: clamp(position.y - size.height / 2, 180, 1420 - size.height),
+          w: size.width, h: size.height, type: editorTool.slice(6), zone: 0
         });
+        editorSelectedFloor = editorLayout.floors.length - 1;
       }
     }
     else if (editorLayout.objects.length < CustomMapStore.MAX_OBJECTS) editorLayout.objects.push({ type: editorTool, ...position });
@@ -847,7 +1033,7 @@ const OnlineSession = (() => {
     context.fillStyle = '#030811'; context.strokeStyle = 'rgba(84,245,255,.28)'; context.lineWidth = 2;
     context.beginPath(); context.roundRect(8, 36, width - 16, height - 72, 10); context.fill(); context.stroke();
     context.save(); context.beginPath(); context.roundRect(8, 36, width - 16, height - 72, 10); context.clip();
-    for (const floor of editorLayout.floors) {
+    editorLayout.floors.forEach((floor, index) => {
       const x = floor.x / WORLD.width * width, y = floor.y / WORLD.height * height;
       const w = floor.w / WORLD.width * width, h = floor.h / WORLD.height * height;
       context.fillStyle = `${editorColors[floor.type]}55`;
@@ -855,7 +1041,15 @@ const OnlineSession = (() => {
       context.lineWidth = 1.5; context.fillRect(x, y, w, h); context.strokeRect(x, y, w, h);
       context.fillStyle = editorColors[floor.type]; context.font = '700 7px monospace';
       context.fillText(floor.type.toUpperCase(), x + 4, y + 10);
-    }
+      if (index === editorSelectedFloor) {
+        context.save();
+        context.strokeStyle = '#ffd85a'; context.lineWidth = 3; context.setLineDash([7, 4]);
+        context.strokeRect(x - 2, y - 2, w + 4, h + 4);
+        context.setLineDash([]); context.fillStyle = '#ffd85a';
+        [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].forEach(([hx, hy]) => context.fillRect(hx - 4, hy - 4, 8, 8));
+        context.restore();
+      }
+    });
     context.strokeStyle = 'rgba(84,245,255,.08)'; context.lineWidth = 1;
     for (let x = 0; x <= WORLD.width; x += 500) { const px = x / WORLD.width * width; context.beginPath(); context.moveTo(px, 36); context.lineTo(px, height - 36); context.stroke(); }
     for (let y = 300; y <= 1300; y += 200) { const py = y / WORLD.height * height; context.beginPath(); context.moveTo(8, py); context.lineTo(width - 8, py); context.stroke(); }
@@ -863,20 +1057,40 @@ const OnlineSession = (() => {
     if (editorLayout.spawn) drawEditorMarker(context, { type: 'spawn', ...editorLayout.spawn });
     if (editorLayout.exit) drawEditorMarker(context, { type: 'exit', ...editorLayout.exit });
     editorLayout.objects.forEach(item => drawEditorMarker(context, item));
+    if (analyticsPreviewMode) editorAnalyticsHotspots.forEach(item => {
+      const x = item.x / WORLD.width * width, y = item.y / WORLD.height * height;
+      const radius = 5 + Math.min(18, Math.sqrt(item.count || 1) * 4);
+      context.save(); context.fillStyle = 'rgba(255,77,120,.24)'; context.strokeStyle = '#ff4d78'; context.lineWidth = 2;
+      context.beginPath(); context.arc(x, y, radius, 0, Math.PI * 2); context.fill(); context.stroke();
+      context.fillStyle = '#ffc0ce'; context.font = '700 8px monospace'; context.fillText(`×${item.count || 1}`, x + radius + 3, y - 2); context.restore();
+    });
     const validation = CustomMapStore.validateLayout(editorLayout);
     uiCustom.editorStatus.textContent = validation.message;
     uiCustom.editorStatus.classList.toggle('is-ready', validation.valid);
     uiCustom.editorStatus.classList.toggle('is-error', !validation.valid);
+    refreshTestCheckpointOptions();
+  }
+
+  function refreshTestCheckpointOptions() {
+    const checkpoints = editorLayout.objects.filter(item => item.type === 'checkpoint').sort((a, b) => a.x - b.x);
+    const current = uiCustom.testCheckpoint.value;
+    uiCustom.testCheckpoint.innerHTML = ['<option value="0">처음부터 전체 검증</option>', ...checkpoints.map((_, index) => `<option value="${index + 1}">체크포인트 ${index + 1}부터 구간 테스트</option>`)].join('');
+    uiCustom.testCheckpoint.value = [...uiCustom.testCheckpoint.options].some(option => option.value === current) ? current : '0';
   }
 
   function openCustomCreator() {
     uiCustom.form.classList.remove('is-hidden');
+    analyticsPreviewMode = false;
+    editorAnalyticsHotspots = [];
+    document.querySelectorAll('input[name="customMapTag"]').forEach(input => { input.checked = false; });
     resetCustomEditor();
+    editorFloorSize();
     setTimeout(() => uiCustom.name.focus(), 20);
   }
 
   function beginCustomValidation() {
-    const draft = CustomMapStore.createDraft({ name: uiCustom.name.value, difficulty: Number(uiCustom.difficulty.value), layout: editorLayout });
+    const tags = [...document.querySelectorAll('input[name="customMapTag"]:checked')].map(input => input.value).slice(0, 3);
+    const draft = CustomMapStore.createDraft({ name: uiCustom.name.value, difficulty: Number(uiCustom.difficulty.value), tags, layout: editorLayout });
     validationDraft = draft;
     validationProof = null;
     validationRegistered = null;
@@ -885,8 +1099,9 @@ const OnlineSession = (() => {
     document.querySelectorAll('[data-mode]').forEach(button => button.classList.toggle('selected', button.dataset.mode === 'normal'));
     configureCustomCourse(draft);
     closeCustomMaps();
-    startGame();
-    showToast('제작자 테스트 시작 · 클리어 후 수정 또는 등록을 선택합니다.', 3.2);
+    const testCheckpoint = clamp(Number(uiCustom.testCheckpoint.value) || 0, 0, 4);
+    startGame({ testCheckpoint });
+    showToast(testCheckpoint ? `체크포인트 ${testCheckpoint}부터 구간 테스트 · 등록에는 전체 클리어가 필요합니다.` : '제작자 전체 테스트 시작 · 클리어 후 수정 또는 등록을 선택합니다.', 3.2);
   }
 
   function combinedCustomMaps() {
@@ -903,20 +1118,40 @@ const OnlineSession = (() => {
   }
 
   function renderCustomMapList() {
-    const maps = combinedCustomMaps();
-    uiCustom.unlockLabel.textContent = `${maps.length}개 공유됨`;
+    const query = uiCustom.search.value.trim().toLocaleLowerCase('ko-KR');
+    const tag = uiCustom.tagFilter.value;
+    const ratingFor = map => map.rating || CustomMapStore.getRating(map);
+    const maps = combinedCustomMaps()
+      .filter(map => !query || map.name.toLocaleLowerCase('ko-KR').includes(query))
+      .filter(map => tag === 'all' || (map.tags || []).includes(tag))
+      .sort((a, b) => {
+        if (uiCustom.sort.value === 'rating') {
+          const aRating = ratingFor(a), bRating = ratingFor(b);
+          return bRating.average - aRating.average || bRating.count - aRating.count || a.name.localeCompare(b.name, 'ko');
+        }
+        if (uiCustom.sort.value === 'clear-rate') return Number(b.analytics?.clearRate || 0) - Number(a.analytics?.clearRate || 0) || Number(b.analytics?.plays || 0) - Number(a.analytics?.plays || 0);
+        if (uiCustom.sort.value === 'favorites') return Number(EngagementStore.isFavorite(b.communityCode || CustomMapStore.serialize(b))) - Number(EngagementStore.isFavorite(a.communityCode || CustomMapStore.serialize(a)));
+        return new Date(b.verifiedAt || b.createdAt).getTime() - new Date(a.verifiedAt || a.createdAt).getTime();
+      });
+    const adminLabel = CustomMapStore.getUnlockProgress().adminAccess ? 'ADMIN · ' : '';
+    uiCustom.unlockLabel.textContent = `${adminLabel}${query ? `${maps.length}개 검색됨` : `${maps.length}개 공유됨`}`;
     uiCustom.list.innerHTML = maps.length ? maps.map(map => {
       const code = map.communityCode || CustomMapStore.serialize(map);
       const localRating = CustomMapStore.getRating(map);
       const rating = map.rating || localRating;
       const stars = rating.count ? `${'★'.repeat(Math.round(rating.average))}${'☆'.repeat(5 - Math.round(rating.average))}` : '☆☆☆☆☆';
+      const analytics = map.analytics || EngagementStore.analytics(code);
+      const favorite = EngagementStore.isFavorite(code);
+      const tags = (map.tags || []).map(value => `<span>${{ beginner: '초보 추천', precision: '정밀 조작', coop: '협동', trap: '함정', short: '짧은 맵' }[value] || value}</span>`).join('');
       return `<article class="custom-map-item" data-custom-id="${code}">
-        <div class="custom-map-info"><b>${escapeHtml(map.name)}</b><small>✓ SHARED · DIFFICULTY ${map.difficulty} · MAP ID ${code} · ${map.layout.objects.length} ELEMENTS · ${(map.layout.floors || []).length} FLOORS</small><div class="custom-map-rating"><strong>${stars}</strong><span>${rating.count ? `${Number(rating.average).toFixed(1)} · 별점 ${rating.count}개` : '아직 별점이 없습니다'}</span></div></div>
-        <div class="custom-map-actions"><button type="button" data-custom-single="${code}">SINGLE PLAY</button><button type="button" data-custom-multi="${code}">MULTI PLAY</button><button class="report-custom" type="button" data-custom-report="${code}">신고</button></div>
+        <div class="custom-map-info"><b>${escapeHtml(map.name)}</b><small>✓ SHARED · DIFFICULTY ${map.difficulty} · MAP ID ${code} · ${map.layout.objects.length} ELEMENTS · ${(map.layout.floors || []).length} FLOORS</small><div class="custom-map-tags">${tags || '<span>태그 없음</span>'}</div><div class="custom-map-rating"><strong>${stars}</strong><span>${rating.count ? `${Number(rating.average).toFixed(1)} · 별점 ${rating.count}개` : '아직 별점이 없습니다'}</span></div><div class="custom-map-analytics">플레이 ${analytics.plays || 0} · 클리어율 ${analytics.clearRate || 0}% · 평균 재시도 ${analytics.averageRetries || 0}</div></div>
+        <div class="custom-map-actions"><button class="favorite-custom${favorite ? ' is-favorite' : ''}" type="button" data-custom-favorite="${code}" aria-label="즐겨찾기">${favorite ? '★' : '☆'}</button><button type="button" data-custom-single="${code}">SINGLE PLAY</button><button type="button" data-custom-multi="${code}">MULTI PLAY</button><button type="button" data-custom-analyze="${code}">분석</button><button class="report-custom" type="button" data-custom-report="${code}">신고</button></div>
       </article>`;
-    }).join('') : `<p class="empty-room-list">${communityLoading ? '공유 맵을 불러오는 중입니다…' : '아직 등록된 공유 맵이 없습니다.<br>새 맵을 만들고 테스트한 뒤 등록하세요.'}</p>`;
+    }).join('') : `<p class="empty-room-list">${communityLoading ? '공유 맵을 불러오는 중입니다…' : query ? '검색 결과가 없습니다.' : '아직 등록된 공유 맵이 없습니다.<br>새 맵을 만들고 테스트한 뒤 등록하세요.'}</p>`;
     uiCustom.list.querySelectorAll('[data-custom-single]').forEach(button => button.addEventListener('click', () => playCustomSingle(button.dataset.customSingle)));
     uiCustom.list.querySelectorAll('[data-custom-multi]').forEach(button => button.addEventListener('click', () => playCustomMulti(button.dataset.customMulti)));
+    uiCustom.list.querySelectorAll('[data-custom-favorite]').forEach(button => button.addEventListener('click', () => { EngagementStore.toggleFavorite(button.dataset.customFavorite); renderCustomMapList(); }));
+    uiCustom.list.querySelectorAll('[data-custom-analyze]').forEach(button => button.addEventListener('click', () => openMapAnalytics(button.dataset.customAnalyze)));
     uiCustom.list.querySelectorAll('[data-custom-report]').forEach(button => button.addEventListener('click', async () => {
       if (!confirm('이 맵을 운영자에게 신고할까요? 한 기기에서 한 번만 집계됩니다.')) return;
       button.disabled = true;
@@ -925,6 +1160,23 @@ const OnlineSession = (() => {
         showToast(result.counted ? '신고가 접수되었습니다.' : '이미 신고한 맵입니다.');
       } catch (error) { button.disabled = false; showToast(error.message); }
     }));
+  }
+
+  function openMapAnalytics(id) {
+    const map = findPlayableMap(id);
+    if (!map) return;
+    const analytics = map.analytics || EngagementStore.analytics(id);
+    uiCustom.form.classList.remove('is-hidden');
+    uiCustom.name.value = map.name;
+    uiCustom.difficulty.value = String(map.difficulty);
+    document.querySelectorAll('input[name="customMapTag"]').forEach(input => { input.checked = (map.tags || []).includes(input.value); });
+    editorLayout = JSON.parse(JSON.stringify(map.layout));
+    editorHistory = []; editorSelectedFloor = -1;
+    editorAnalyticsHotspots = analytics.deathHotspots || analytics.deaths?.map(item => ({ ...item, count: 1 })) || [];
+    analyticsPreviewMode = true;
+    selectEditorTool('floor-resize');
+    renderCustomEditor();
+    showToast(`제작 분석 · 플레이 ${analytics.plays || 0} · 클리어율 ${analytics.clearRate || 0}%`, 3);
   }
 
   async function loadCommunityMaps() {
@@ -952,12 +1204,38 @@ const OnlineSession = (() => {
     finally { communityLoading = false; renderCustomMapList(); }
   }
 
+  let adminAccessRequestId = 0;
+  async function refreshAdminAccess(openRequested = true) {
+    const requestId = ++adminAccessRequestId;
+    if (location.protocol === 'file:') return false;
+    let authenticated = false;
+    try {
+      const response = await fetch('/api/admin?action=status', { credentials: 'same-origin', cache: 'no-store' });
+      const data = await response.json().catch(() => ({}));
+      authenticated = response.ok && data.authenticated === true;
+    } catch { /* local static servers do not expose the admin API */ }
+    if (requestId !== adminAccessRequestId) return CustomMapStore.getUnlockProgress().adminAccess;
+    CustomMapStore.setAdminAccess(authenticated);
+    document.body.classList.toggle('is-admin-session', authenticated);
+    refreshCustomUi();
+    if (authenticated && openRequested && new URLSearchParams(location.search).get('admin') === 'custom') {
+      ui.tutorial.classList.remove('is-visible');
+      ui.extremeRules.classList.remove('is-visible');
+      if (state !== 'menu') return true;
+      openCustomMaps();
+      showToast('관리자 권한 · 3회 클리어 없이 커스텀맵을 사용할 수 있습니다.', 3);
+    }
+    return authenticated;
+  }
+
   function refreshCustomUi(loadShared = false) {
     const progress = CustomMapStore.getUnlockProgress();
     uiCustom.locked.classList.toggle('is-hidden', progress.unlocked);
     uiCustom.unlocked.classList.toggle('is-hidden', !progress.unlocked);
     uiCustom.progress.textContent = `${Math.min(progress.fullClears, progress.requiredClears)} / ${progress.requiredClears} CLEAR`;
-    uiCustom.unlockLabel.textContent = progress.unlocked ? `${combinedCustomMaps().length}개 공유됨` : `${progress.fullClears} / ${progress.requiredClears} 클리어`;
+    uiCustom.unlockLabel.textContent = progress.adminAccess
+      ? `ADMIN · ${combinedCustomMaps().length}개 공유됨`
+      : progress.unlocked ? `${combinedCustomMaps().length}개 공유됨` : `${progress.fullClears} / ${progress.requiredClears} 클리어`;
     uiCustom.menuButton.classList.toggle('is-locked', !progress.unlocked);
     uiCustom.menuButton.classList.toggle('is-unlocked', progress.unlocked);
     if (!progress.unlocked) return;
@@ -997,6 +1275,28 @@ const OnlineSession = (() => {
     openChannel(map).then(() => openCreateForm(map));
   }
 
+  function playNextCustom() {
+    if (role !== 'offline') return false;
+    const maps = combinedCustomMaps();
+    if (maps.length < 2) return false;
+    let currentCode = '';
+    try { currentCode = selectedCustomMap ? (selectedCustomMap.communityCode || CustomMapStore.serialize(selectedCustomMap)) : ''; } catch {}
+    const candidates = maps.filter(map => {
+      try { return (map.communityCode || CustomMapStore.serialize(map)) !== currentCode; } catch { return false; }
+    });
+    if (!candidates.length) return false;
+    const scored = candidates.map(map => {
+      const code = map.communityCode || CustomMapStore.serialize(map);
+      const rating = map.rating || CustomMapStore.getRating(map);
+      const analytics = map.analytics || EngagementStore.analytics(code);
+      const novelty = EngagementStore.isFavorite(code) ? 4 : 0;
+      return { map, score: Number(rating.average || 0) * 12 + Number(analytics.clearRate || 0) * .18 + novelty + Math.random() * 8 };
+    }).sort((a, b) => b.score - a.score);
+    playCustomSingle(scored[0].map.communityCode || CustomMapStore.serialize(scored[0].map));
+    showToast(`다음 추천 맵 · ${scored[0].map.name}`, 2.5);
+    return true;
+  }
+
   function recordClear(runId) {
     const result = CustomMapStore.recordFullClear(runId);
     refreshCustomUi();
@@ -1029,7 +1329,18 @@ const OnlineSession = (() => {
   uiCustom.menuButton.addEventListener('click', openCustomMaps);
   uiCustom.close.addEventListener('click', closeCustomMaps);
   uiCustom.showCreator.addEventListener('click', openCustomCreator);
-  uiCustom.cancelCreator.addEventListener('click', () => uiCustom.form.classList.add('is-hidden'));
+  uiCustom.search.addEventListener('input', renderCustomMapList);
+  uiCustom.sort.addEventListener('change', renderCustomMapList);
+  uiCustom.tagFilter.addEventListener('change', renderCustomMapList);
+  document.querySelectorAll('input[name="customMapTag"]').forEach(input => input.addEventListener('change', () => {
+    const selected = [...document.querySelectorAll('input[name="customMapTag"]:checked')];
+    if (selected.length <= 3) return;
+    input.checked = false;
+    showToast('맵 태그는 최대 3개까지 선택할 수 있습니다.');
+  }));
+  uiCustom.floorWidth.addEventListener('change', applySelectedFloorSize);
+  uiCustom.floorHeight.addEventListener('change', applySelectedFloorSize);
+  uiCustom.cancelCreator.addEventListener('click', () => { analyticsPreviewMode = false; editorAnalyticsHotspots = []; uiCustom.form.classList.add('is-hidden'); });
   uiCustom.editorTools.querySelectorAll('[data-editor-tool]').forEach(button => button.addEventListener('click', () => selectEditorTool(button.dataset.editorTool)));
   uiCustom.editor.addEventListener('pointerdown', event => {
     event.preventDefault();
@@ -1038,7 +1349,14 @@ const OnlineSession = (() => {
   uiCustom.editor.addEventListener('contextmenu', event => event.preventDefault());
   uiCustom.undo.addEventListener('click', () => {
     const previous = editorHistory.pop();
-    if (previous) { editorLayout = previous; renderCustomEditor(); }
+    if (previous) {
+      editorLayout = previous;
+      if (editorSelectedFloor >= editorLayout.floors.length) editorSelectedFloor = -1;
+      const floor = editorLayout.floors[editorSelectedFloor];
+      if (floor) { uiCustom.floorWidth.value = String(floor.w); uiCustom.floorHeight.value = String(floor.h); }
+      editorFloorSize();
+      renderCustomEditor();
+    }
   });
   uiCustom.clear.addEventListener('click', () => {
     if (!editorLayout.objects.some(item => item.type !== 'checkpoint')) return;
@@ -1083,7 +1401,8 @@ const OnlineSession = (() => {
   resetCustomEditor();
   const api = {
     openChannel, openCreateForm, closeChannel, openCustomMaps, refreshCustomUi,
-    tick, getRemoteInput, sendReviveChoice, onRunFinished, leaveRoom, leaveToMenu, restartOrWait, recordClear,
+    refreshAdminAccess,
+    tick, getRemoteInput, sendReviveChoice, sendPing, onRunFinished, leaveRoom, leaveToMenu, restartOrWait, recordClear, playNextCustom,
     isGuestPlaying: () => role === 'guest' && phase === 'playing',
     isHostPlaying: () => role === 'host' && phase === 'playing',
     isOnline: () => role !== 'offline',

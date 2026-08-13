@@ -17,8 +17,9 @@ function drawBackground() {
   }
 
   function beginWorldTransform() {
-    const sx = (Math.random() - .5) * shake;
-    const sy = (Math.random() - .5) * shake;
+    const motionScale = EngagementStore.settings().reducedMotion ? 0 : 1;
+    const sx = (Math.random() - .5) * shake * motionScale;
+    const sy = (Math.random() - .5) * shake * motionScale;
     ctx.setTransform(dpr * camera.zoom, 0, 0, dpr * camera.zoom,
       dpr * (cssWidth / 2 - camera.x * camera.zoom + sx),
       dpr * (cssHeight / 2 - camera.y * camera.zoom + sy));
@@ -122,7 +123,8 @@ function drawBackground() {
   }
 
   function drawShockwave(emitter) {
-    const progress = ((worldTime + emitter.phase) % emitter.period) / emitter.period;
+    const period = emitter.period / hazardPace();
+    const progress = ((worldTime + emitter.phase) % period) / period;
     const radius = progress * emitter.maxRadius;
     ctx.save(); ctx.translate(emitter.x, emitter.y);
     ctx.strokeStyle = `rgba(255,212,92,${.72 * (1 - progress)})`; ctx.lineWidth = emitter.width;
@@ -184,7 +186,7 @@ function drawBackground() {
   }
 
   function drawRotor(rotor) {
-    const angle = rotor.angle + worldTime * rotor.speed;
+    const angle = rotor.angle + worldTime * rotor.speed * hazardPace();
     ctx.save(); ctx.translate(rotor.x, rotor.y); ctx.rotate(angle);
     ctx.shadowColor = '#ff4d78'; ctx.shadowBlur = 16;
     ctx.fillStyle = '#ff416d'; roundedRect(-rotor.length / 2, -rotor.width / 2, rotor.length, rotor.width, rotor.width / 2); ctx.fill();
@@ -344,6 +346,83 @@ function drawBackground() {
     ctx.globalAlpha = 1;
   }
 
+  function drawRunCollectibles() {
+    for (const core of runCollectibles) {
+      if (core.collected) continue;
+      const pulse = 1 + Math.sin(worldTime * 4 + core.pulse) * .16;
+      ctx.save(); ctx.translate(core.x, core.y); ctx.rotate(worldTime * .8 + core.pulse);
+      ctx.shadowColor = '#ffd45d'; ctx.shadowBlur = 22;
+      ctx.fillStyle = 'rgba(255,212,93,.22)'; ctx.strokeStyle = '#ffd45d'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.rect(-17 * pulse, -17 * pulse, 34 * pulse, 34 * pulse); ctx.fill(); ctx.stroke();
+      ctx.rotate(-worldTime * 1.6); ctx.strokeStyle = 'rgba(255,245,188,.7)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(0, 0, 27 + Math.sin(worldTime * 5) * 3, 0, TAU); ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawGhost() {
+    const frame = EngagementStore.ghostFrame(runTime);
+    if (!frame || state !== 'playing') return;
+    ctx.save(); ctx.translate(frame.x, frame.y - frame.z * .42); ctx.globalAlpha = .32;
+    ctx.strokeStyle = '#d9ffff'; ctx.fillStyle = 'rgba(84,245,255,.18)'; ctx.lineWidth = 4;
+    ctx.setLineDash([6, 5]); ctx.beginPath(); ctx.arc(0, 0, 20, 0, TAU); ctx.fill(); ctx.stroke();
+    ctx.setLineDash([]); ctx.fillStyle = '#d9ffff'; ctx.font = '700 11px "IBM Plex Mono", monospace'; ctx.textAlign = 'center'; ctx.fillText('BEST GHOST', 0, -32);
+    ctx.restore();
+  }
+
+  function drawReplayRunner() {
+    if (state !== 'replay') return;
+    const frame = EngagementStore.replayFrame();
+    if (!frame) return;
+    ctx.save(); ctx.translate(frame.x, frame.y - frame.z * .42);
+    ctx.shadowColor = '#ffd45d'; ctx.shadowBlur = 28; ctx.fillStyle = '#ffd45d'; ctx.strokeStyle = '#fff3b8'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(0, 0, 20, 0, TAU); ctx.fill(); ctx.stroke(); ctx.restore();
+  }
+
+  function drawTeamPings() {
+    for (const ping of teamPings) {
+      const alpha = clamp(ping.life / ping.maxLife, 0, 1);
+      const color = ping.type === 'help' ? '#ff5c8d' : ping.type === 'nice' ? '#ffd45d' : ping.type === 'wait' ? '#bc78ff' : '#54f5ff';
+      ctx.save(); ctx.globalAlpha = alpha; ctx.translate(ping.x, ping.y - 58);
+      ctx.strokeStyle = color; ctx.fillStyle = rgba(color, .16); ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(0, 0, 28 + (1 - alpha) * 18, 0, TAU); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = color; ctx.font = '800 14px "IBM Plex Mono", monospace'; ctx.textAlign = 'center'; ctx.fillText(ping.label, 0, -38);
+      ctx.restore();
+    }
+  }
+
+  function drawCoopGates() {
+    for (const gate of coopGates) {
+      for (const [index, pad] of [gate.padA, gate.padB].entries()) {
+        const occupied = players.some(player => !player.disconnected && !player.downed && !player.escaped && dist(player.x, player.y, pad.x, pad.y) <= pad.r);
+        ctx.save(); ctx.translate(pad.x, pad.y);
+        ctx.fillStyle = occupied ? 'rgba(180,255,98,.25)' : 'rgba(84,245,255,.1)'; ctx.strokeStyle = occupied ? '#b4ff62' : '#54f5ff'; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(0, 0, pad.r, 0, TAU); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = occupied ? '#b4ff62' : '#9ac8d2'; ctx.font = '800 13px "IBM Plex Mono",monospace'; ctx.textAlign = 'center'; ctx.fillText(`SYNC ${index + 1}`, 0, 5); ctx.restore();
+      }
+      if (!gate.open) {
+        ctx.save(); ctx.fillStyle = 'rgba(180,255,98,.16)'; ctx.strokeStyle = '#b4ff62'; ctx.lineWidth = 5;
+        roundedRect(gate.x, gate.y, gate.w, gate.h, 8); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#dfffc7'; ctx.fillRect(gate.x, gate.y + gate.h * (1 - gate.progress), gate.w, gate.h * gate.progress);
+        ctx.restore();
+      }
+    }
+  }
+
+  function drawBlackout() {
+    if (state !== 'playing' || activeModifierId() !== 'blackout') return;
+    const slot = window.OnlineSession?.isOnlineRun() ? window.OnlineSession.localSlot() : 0;
+    const player = players[slot] || players[0];
+    if (!player) return;
+    const screenX = (player.x - camera.x) * camera.zoom + cssWidth / 2;
+    const screenY = (player.y - camera.y) * camera.zoom + cssHeight / 2;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const radius = Math.min(cssWidth, cssHeight) * .34;
+    const gradient = ctx.createRadialGradient(screenX, screenY, radius * .28, screenX, screenY, radius);
+    gradient.addColorStop(0, 'rgba(0,0,0,0)'); gradient.addColorStop(.62, 'rgba(0,0,0,.18)'); gradient.addColorStop(1, 'rgba(0,0,0,.88)');
+    ctx.fillStyle = gradient; ctx.fillRect(0, 0, cssWidth, cssHeight);
+  }
+
   function drawWorldLabels() {
     const positions = tutorialSession.active
       ? [430, 820, 1170, 1530, 1940]
@@ -401,6 +480,8 @@ function drawBackground() {
     for (const laser of lasers) drawLaser(laser);
     for (const bumper of bumpers) drawBumper(bumper);
     drawCheckpoints(); drawExit();
+    drawRunCollectibles();
+    drawCoopGates();
     for (const launcher of launchers) drawLauncher(launcher);
     for (const pillar of pillars) drawPillar(pillar);
     for (const mover of movers) drawMover(mover);
@@ -413,6 +494,10 @@ function drawBackground() {
     for (const enemy of enemies) drawEnemy(enemy);
     for (const player of players) drawTrajectory(player);
     for (const player of players) drawCore(player);
+    drawGhost();
     for (const player of players) drawPlayer(player);
+    drawReplayRunner();
+    drawTeamPings();
     drawParticles();
+    drawBlackout();
   }

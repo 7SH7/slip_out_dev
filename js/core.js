@@ -11,7 +11,7 @@ const canvas = document.getElementById('game');
     results: $('resultScreen'), resultEyebrow: $('resultEyebrow'), resultTitle: $('resultTitle'),
     resultSummary: $('resultSummary'), score: $('scoreValue'), resultTime: $('resultTime'),
     resultDeaths: $('resultDeaths'), resultRescues: $('resultRescues'),
-    resultMultiplier: $('resultMultiplier'), record: $('recordMessage'), sound: $('soundButton'),
+    record: $('recordMessage'), sound: $('soundButton'),
     settings: $('settingsScreen'), keyBindings: $('keyBindings'), bindingHint: $('bindingHint'),
     rankings: $('rankings'), mobileControls: $('mobileControls'), joystick: $('joystick'),
     joystickKnob: $('joystickKnob'), rotateHint: document.querySelector('.rotate-hint'),
@@ -19,7 +19,9 @@ const canvas = document.getElementById('game');
     reviveChoiceCountdown: $('reviveChoiceCountdown'),
     mapValue: $('mapValue'), mapDifficulty: $('mapDifficulty'), mapDescription: $('mapDescription'),
     mapBriefName: $('mapBriefName'), mapBriefDescription: $('mapBriefDescription'),
-    tutorial: $('tutorialScreen'), tutorialCoach: $('tutorialCoach')
+    tutorial: $('tutorialScreen'), tutorialCoach: $('tutorialCoach'),
+    extremeRules: $('extremeRulesScreen'), confirmExtremeRules: $('confirmExtremeRulesButton'),
+    cancelExtremeRules: $('cancelExtremeRulesButton'), viewTeammate: $('viewTeammateButton')
   };
 
   const TAU = Math.PI * 2;
@@ -89,10 +91,71 @@ const canvas = document.getElementById('game');
   resize();
 
   class SoundEngine {
-    constructor() { this.context = null; this.enabled = true; }
+    constructor() {
+      this.context = null;
+      this.enabled = true;
+      this.master = null;
+      this.sfxBus = null;
+      this.musicBus = null;
+      this.movementBus = null;
+      this.slideFilter = null;
+      this.slideGain = null;
+      this.engineOsc = null;
+      this.engineGain = null;
+      this.nextBeat = 0;
+      this.beat = 0;
+      this.scene = 'silent';
+      this.movementTarget = 0;
+    }
     init() {
-      if (!this.context) this.context = new (window.AudioContext || window.webkitAudioContext)();
+      if (!this.context) {
+        this.context = new (window.AudioContext || window.webkitAudioContext)();
+        const now = this.context.currentTime;
+        this.master = this.context.createGain();
+        this.sfxBus = this.context.createGain();
+        this.musicBus = this.context.createGain();
+        this.movementBus = this.context.createGain();
+        const limiter = this.context.createDynamicsCompressor();
+        limiter.threshold.value = -18; limiter.knee.value = 12; limiter.ratio.value = 5; limiter.attack.value = .004; limiter.release.value = .18;
+        this.master.gain.setValueAtTime(.82, now);
+        this.sfxBus.gain.setValueAtTime(1, now);
+        this.musicBus.gain.setValueAtTime(0, now);
+        this.movementBus.gain.setValueAtTime(0, now);
+        this.sfxBus.connect(this.master); this.musicBus.connect(this.master); this.movementBus.connect(this.master);
+        this.master.connect(limiter).connect(this.context.destination);
+        this.startMovementLayer();
+      }
       if (this.context.state === 'suspended') this.context.resume();
+    }
+    startMovementLayer() {
+      const sampleRate = this.context.sampleRate;
+      const buffer = this.context.createBuffer(1, sampleRate * 2, sampleRate);
+      const data = buffer.getChannelData(0);
+      let last = 0;
+      for (let index = 0; index < data.length; index++) {
+        const white = Math.random() * 2 - 1;
+        last = last * .86 + white * .14;
+        data[index] = last;
+      }
+      const slide = this.context.createBufferSource();
+      this.slideFilter = this.context.createBiquadFilter();
+      this.slideGain = this.context.createGain();
+      this.slideFilter.type = 'bandpass'; this.slideFilter.frequency.value = 520; this.slideFilter.Q.value = .75;
+      this.slideGain.gain.value = 0;
+      slide.buffer = buffer; slide.loop = true;
+      slide.connect(this.slideFilter).connect(this.slideGain).connect(this.movementBus); slide.start();
+      this.engineOsc = this.context.createOscillator();
+      this.engineGain = this.context.createGain();
+      this.engineOsc.type = 'triangle'; this.engineOsc.frequency.value = 42; this.engineGain.gain.value = 0;
+      this.engineOsc.connect(this.engineGain).connect(this.movementBus); this.engineOsc.start();
+    }
+    setEnabled(value) {
+      this.enabled = value === true;
+      if (this.enabled) this.init();
+      if (!this.context) return;
+      const now = this.context.currentTime;
+      this.master.gain.cancelScheduledValues(now);
+      this.master.gain.setTargetAtTime(this.enabled ? .82 : .0001, now, .04);
     }
     tone(freq, duration = .1, type = 'sine', volume = .035, endFreq = freq) {
       if (!this.enabled) return;
@@ -105,8 +168,21 @@ const canvas = document.getElementById('game');
       osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
       gain.gain.setValueAtTime(volume, now);
       gain.gain.exponentialRampToValueAtTime(.0001, now + duration);
-      osc.connect(gain).connect(this.context.destination);
+      osc.connect(gain).connect(this.sfxBus);
       osc.start(now); osc.stop(now + duration);
+    }
+    musicTone(freq, when, duration = .22, volume = .018, type = 'triangle') {
+      if (!this.enabled || !this.context) return;
+      const osc = this.context.createOscillator();
+      const gain = this.context.createGain();
+      const filter = this.context.createBiquadFilter();
+      osc.type = type; osc.frequency.setValueAtTime(Math.max(24, freq), when);
+      filter.type = 'lowpass'; filter.frequency.setValueAtTime(this.scene === 'playing' ? 1800 : 950, when);
+      gain.gain.setValueAtTime(.0001, when);
+      gain.gain.exponentialRampToValueAtTime(volume, when + .025);
+      gain.gain.exponentialRampToValueAtTime(.0001, when + duration);
+      osc.connect(filter).connect(gain).connect(this.musicBus);
+      osc.start(when); osc.stop(when + duration + .03);
     }
     noise(duration = .08, volume = .025) {
       if (!this.enabled) return;
@@ -121,7 +197,43 @@ const canvas = document.getElementById('game');
       filter.type = 'highpass'; filter.frequency.value = 500;
       gain.gain.setValueAtTime(volume, this.context.currentTime);
       gain.gain.exponentialRampToValueAtTime(.0001, this.context.currentTime + duration);
-      source.buffer = buffer; source.connect(filter).connect(gain).connect(this.context.destination); source.start();
+      source.buffer = buffer; source.connect(filter).connect(gain).connect(this.sfxBus); source.start();
+    }
+    update(dt, telemetry = {}) {
+      if (!this.context) return;
+      const now = this.context.currentTime;
+      const scene = telemetry.scene || 'menu';
+      const playing = scene === 'playing' && Number(telemetry.countdown || 0) <= 0 && !telemetry.downed;
+      const speed = playing ? Math.max(0, Number(telemetry.speed) || 0) : 0;
+      const speedRatio = clamp(speed / 760, 0, 1);
+      this.movementTarget = speedRatio;
+      this.scene = scene;
+      const movementLevel = this.enabled && playing ? .18 + speedRatio * .82 : 0;
+      const musicLevel = this.enabled ? (scene === 'playing' ? .72 : scene === 'menu' ? .48 : scene === 'results' || scene === 'replay' ? .58 : .24) : 0;
+      this.movementBus.gain.setTargetAtTime(movementLevel, now, .08);
+      this.musicBus.gain.setTargetAtTime(musicLevel, now, .22);
+      this.slideGain.gain.setTargetAtTime(speedRatio * (telemetry.onIce ? .032 : .019), now, .045);
+      this.slideFilter.frequency.setTargetAtTime(340 + speedRatio * 2100 + (telemetry.onIce ? 260 : 0), now, .05);
+      this.engineGain.gain.setTargetAtTime(speedRatio * .012, now, .06);
+      this.engineOsc.frequency.setTargetAtTime(34 + speedRatio * 68, now, .06);
+      if (!this.enabled) return;
+      const tempo = scene === 'playing' ? (telemetry.mode === 'extreme' ? 138 : telemetry.mode === 'party' ? 124 : 108) : scene === 'results' ? 76 : 68;
+      const interval = 60 / tempo / 2;
+      if (!this.nextBeat || this.nextBeat < now - 1) this.nextBeat = now + .04;
+      const roots = scene === 'playing' ? [55, 65.41, 73.42, 49] : [55, 61.74, 46.25, 51.91];
+      while (this.nextBeat < now + .12) {
+        const step = this.beat % 16;
+        const root = roots[Math.floor(this.beat / 8) % roots.length];
+        if (step % 4 === 0) this.musicTone(root, this.nextBeat, interval * 3.2, scene === 'playing' ? .026 : .018, 'sine');
+        const scale = telemetry.mode === 'extreme' ? [1, 1.059, 1.189, 1.414, 1.587] : [1, 1.189, 1.335, 1.498, 1.782];
+        const note = root * 4 * scale[(step + Math.floor(this.beat / 16)) % scale.length];
+        if (scene === 'playing' || step % 2 === 0) this.musicTone(note, this.nextBeat, interval * .82, scene === 'playing' ? .012 + speedRatio * .007 : .009, step % 4 === 0 ? 'triangle' : 'sine');
+        if (telemetry.mode === 'party' && scene === 'playing' && step % 4 === 2) this.musicTone(note * 2, this.nextBeat, interval * .35, .008, 'square');
+        this.beat += 1; this.nextBeat += interval;
+      }
+    }
+    debug() {
+      return { enabled: this.enabled, initialized: !!this.context, scene: this.scene, movementTarget: this.movementTarget, beat: this.beat };
     }
     boost() { this.tone(180, .22, 'sawtooth', .035, 620); }
     jump() { this.tone(380, .1, 'sine', .025, 680); }

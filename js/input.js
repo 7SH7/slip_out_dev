@@ -7,6 +7,7 @@ const keys = new Set();
   let remapTarget = null;
   let keySettingsPlayer = 0;
   let settingsReturnState = 'menu';
+  let teammateViewSlot = null;
 
   function keyLabel(code) {
     const labels = {
@@ -35,14 +36,14 @@ const keys = new Set();
   }
 
   function renderKeyBindings() {
-    const map = controlMaps[keySettingsPlayer];
-    document.querySelectorAll('[data-key-player]').forEach((button, index) => button.classList.toggle('selected', index === keySettingsPlayer));
+    keySettingsPlayer = 0;
+    const map = controlMaps[0];
     ui.keyBindings.innerHTML = CONTROL_ACTIONS.map(action => `
       <div class="binding-row">
         <span>${ACTION_LABELS[action]}</span>
         <button type="button" data-key-action="${action}" class="binding-button${remapTarget === action ? ' listening' : ''}">${remapTarget === action ? '키를 누르세요…' : keyLabel(map[action])}</button>
       </div>`).join('');
-    ui.bindingHint.textContent = remapTarget ? `${ACTION_LABELS[remapTarget]}에 사용할 키를 누르세요. ESC로 취소합니다.` : `P${keySettingsPlayer + 1}의 항목을 누른 뒤 원하는 키를 입력하세요.`;
+    ui.bindingHint.textContent = remapTarget ? `${ACTION_LABELS[remapTarget]}에 사용할 키를 누르세요. ESC로 취소합니다.` : 'P1의 항목을 누른 뒤 원하는 키를 입력하세요.';
     ui.keyBindings.querySelectorAll('[data-key-action]').forEach(button => button.addEventListener('click', () => {
       remapTarget = button.dataset.keyAction;
       renderKeyBindings();
@@ -80,6 +81,11 @@ const keys = new Set();
       reviveChoiceHeldKeys.add(event.code);
       return;
     }
+    if (!event.repeat && state === 'playing' && ['Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(event.code)) {
+      event.preventDefault();
+      sendTeamPing({ Digit1: 'here', Digit2: 'wait', Digit3: 'help', Digit4: 'nice' }[event.code]);
+      return;
+    }
     if (isGameplayKey(event.code) && (state === 'playing' || state === 'paused')) event.preventDefault();
     keys.add(event.code);
     if (event.code === 'Escape' && (state === 'playing' || state === 'paused')) togglePause();
@@ -112,26 +118,18 @@ const keys = new Set();
 
   function readInput(player) {
     const remote = window.OnlineSession?.getRemoteInput(player.id);
+    const localSlot = window.OnlineSession?.isOnlineRun() ? window.OnlineSession.localSlot() : 0;
     const map = controlMaps[player.id] || controlMaps[0];
     let x = remote ? remote.x : (keys.has(map.right) ? 1 : 0) - (keys.has(map.left) ? 1 : 0);
     let y = remote ? remote.y : (keys.has(map.down) ? 1 : 0) - (keys.has(map.up) ? 1 : 0);
     let jump = remote ? remote.jump : keys.has(map.jump);
     let boost = remote ? remote.boost : keys.has(map.boost);
     let brake = remote ? remote.brake : keys.has(map.brake);
-    if (!remote && player.id === 0) {
+    if (!remote && player.id === localSlot) {
+      x = (keys.has(map.right) || keys.has('ArrowRight') ? 1 : 0) - (keys.has(map.left) || keys.has('ArrowLeft') ? 1 : 0);
+      y = (keys.has(map.down) || keys.has('ArrowDown') ? 1 : 0) - (keys.has(map.up) || keys.has('ArrowUp') ? 1 : 0);
       if (Math.hypot(mobileInput.x, mobileInput.y) > Math.hypot(x, y)) { x = mobileInput.x; y = mobileInput.y; }
       jump ||= mobileInput.jump; boost ||= mobileInput.boost; brake ||= mobileInput.brake;
-    }
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    const pad = remote ? null : pads[player.id];
-    if (pad) {
-      const dead = .2;
-      const ax = Math.abs(pad.axes[0] || 0) > dead ? pad.axes[0] : 0;
-      const ay = Math.abs(pad.axes[1] || 0) > dead ? pad.axes[1] : 0;
-      if (Math.hypot(ax, ay) > Math.hypot(x, y)) { x = ax; y = ay; }
-      jump ||= !!pad.buttons[0]?.pressed;
-      boost ||= !!pad.buttons[1]?.pressed;
-      brake ||= !!pad.buttons[2]?.pressed || (pad.buttons[6]?.value || 0) > .4;
     }
     const n = Math.hypot(x, y);
     if (n > 1) { x /= n; y /= n; }
@@ -174,6 +172,46 @@ const keys = new Set();
       ui.joystickKnob.style.transform = 'translate(-50%, -50%)';
       document.querySelectorAll('[data-mobile-action]').forEach(button => button.classList.remove('pressed'));
     }
+    updateTeammateViewVisibility();
+  }
+
+  function localViewSlot() {
+    return window.OnlineSession?.isOnlineRun() ? window.OnlineSession.localSlot() : 0;
+  }
+
+  function updateTeammateViewVisibility() {
+    const localSlot = localViewSlot();
+    const visible = state === 'playing' && !!window.OnlineSession?.isOnlineRun()
+      && players.some(player => player.id !== localSlot && !player.disconnected);
+    ui.viewTeammate.classList.toggle('is-visible', visible);
+    $('teamPingBar')?.classList.toggle('is-hidden', !visible);
+    if (!visible) endTeammateView();
+  }
+
+  function beginTeammateView(event) {
+    if (state !== 'playing' || !window.OnlineSession?.isOnlineRun()) return;
+    const localSlot = localViewSlot();
+    const teammates = players.filter(player => player.id !== localSlot && !player.disconnected && !player.escaped);
+    const target = teammates.sort((a, b) => (b.downed ? b.coreX : b.x) - (a.downed ? a.coreX : a.x))[0];
+    if (!target) return;
+    event?.preventDefault();
+    teammateViewSlot = target.id;
+    ui.viewTeammate.classList.add('is-held');
+    if (event?.pointerId !== undefined) ui.viewTeammate.setPointerCapture?.(event.pointerId);
+  }
+
+  function endTeammateView() {
+    teammateViewSlot = null;
+    ui.viewTeammate.classList.remove('is-held');
+  }
+
+  function bindTeammateView() {
+    ui.viewTeammate.addEventListener('pointerdown', beginTeammateView);
+    ui.viewTeammate.addEventListener('pointerup', endTeammateView);
+    ui.viewTeammate.addEventListener('pointercancel', endTeammateView);
+    ui.viewTeammate.addEventListener('lostpointercapture', endTeammateView);
+    ui.viewTeammate.addEventListener('contextmenu', event => event.preventDefault());
+    addEventListener('blur', endTeammateView);
   }
 
   function bindMobileControls() {

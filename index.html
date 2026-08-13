@@ -25,6 +25,11 @@
         <h1 id="title">SLIP<br><span>OUT</span></h1>
         <p class="tagline">멈추려 하지 마세요. <strong>함께 빠져나가세요.</strong></p>
 
+        <section id="dailyChallengeCard" class="daily-challenge-card" aria-label="오늘의 챌린지">
+          <div><small>TODAY'S SLIP</small><b id="dailyChallengeTitle">오늘의 코스를 불러오는 중</b><span id="dailyChallengeMeta"></span></div>
+          <button id="dailyChallengeButton" type="button">도전</button>
+        </section>
+
         <div class="selector-block">
           <div class="selector-label"><span>PLAY</span><small>싱글 · 온라인 협동</small></div>
           <div class="play-actions">
@@ -55,9 +60,17 @@
             <button type="button" data-mode="extreme" class="mode-card">
               <span class="mode-icon danger">×</span>
               <span><b>극한 프리셋</b><small>노브레이크 · 전멸 하드리셋</small></span>
-              <em>×1.87</em>
+            </button>
+            <button type="button" data-mode="party" class="mode-card">
+              <span class="mode-icon party">＋</span>
+              <span><b>함정 파티</b><small>재도전마다 함정 추가</small></span>
             </button>
           </div>
+        </div>
+
+        <div class="selector-block mutator-selector-block">
+          <div class="selector-label"><span>RUN MUTATOR</span><small>매 판 새로운 물리 변수</small></div>
+          <div class="mutator-row"><button id="mutatorToggleButton" type="button" aria-pressed="false"><b>변칙 규칙 OFF</b><small id="mutatorDescription">정규 규칙으로 진행합니다</small></button></div>
         </div>
 
         <button id="startButton" class="primary-button" type="button">
@@ -66,13 +79,18 @@
         <button id="settingsButton" class="secondary-button" type="button">키 설정 및 조작 배치</button>
         <button id="tutorialButton" class="text-button tutorial-replay-button" type="button">◎ 조작 튜토리얼 다시 보기</button>
 
+        <section class="progression-card" aria-label="플레이 진행도">
+          <div class="progression-head"><span><small>SLIP LEVEL</small><b id="profileXp">0 XP</b></span><button id="cosmeticButton" type="button">색상 변경</button></div>
+          <div id="weeklyMissionList" class="weekly-mission-list"></div>
+        </section>
+
         <div class="quick-guide">
           <div><i id="guideMove" class="keycap">WASD</i><span>가속 / 조향</span></div>
           <div><i id="guideJump" class="keycap">SPACE</i><span>점프</span></div>
           <div><i id="guideBoost" class="keycap">SHIFT</i><span>부스터</span></div>
           <div><i id="guideBrake" class="keycap">E</i><span>브레이크</span></div>
         </div>
-        <p class="gamepad-note">게임패드·모바일 터치 자동 지원 · ESC 일시정지 · 키보드 4인 지원</p>
+        <p class="support-note">키보드·모바일 터치 지원 · ESC 일시정지 · 온라인 1–4인 협동</p>
       </div>
 
       <aside class="brief glass">
@@ -95,6 +113,14 @@
         <div><small>MODE</small><b id="modeValue">NORMAL</b></div>
       </div>
       <div id="playerHud" class="player-hud"></div>
+      <button id="viewTeammateButton" class="view-teammate-button glass" type="button" aria-label="누르는 동안 팀원 화면 보기">팀원 화면 보기<small>누르는 동안</small></button>
+      <div id="engagementHud" class="engagement-hud glass"><span id="activeMutatorHud">기본 규칙</span><span id="collectibleHud">CORE 0 / 5</span><strong id="teamComboHud">TEAM ×1</strong></div>
+      <div id="teamPingBar" class="team-ping-bar glass" aria-label="팀 핑">
+        <button type="button" data-team-ping="here" title="여기로">1 <span>여기로</span></button>
+        <button type="button" data-team-ping="wait" title="기다려">2 <span>기다려</span></button>
+        <button type="button" data-team-ping="help" title="도와줘">3 <span>도와줘</span></button>
+        <button type="button" data-team-ping="nice" title="좋아요">4 <span>좋아요</span></button>
+      </div>
       <div id="objective" class="objective glass"><small>OBJECTIVE</small><b>첫 안전 구역을 향해 미끄러지세요</b></div>
       <div class="hud-help glass"><span>이동 <kbd id="hudMove">WASD</kbd></span><span>점프 <kbd id="hudJump">SPACE</kbd></span><span>부스트 <kbd id="hudBoost">SHIFT</kbd></span><span>브레이크 <kbd id="hudBrake">E</kbd></span></div>
     </section>
@@ -138,14 +164,15 @@
         <p class="eyebrow">CONTROL DECK</p>
         <h2 id="settingsTitle">키 설정</h2>
         <p class="settings-copy">이동 손을 떼지 않고 누를 수 있는 키로 스킬을 바꿔보세요. 설정은 이 기기에 자동 저장됩니다.</p>
-        <div id="keyPlayerTabs" class="key-player-tabs" role="tablist" aria-label="플레이어 선택">
-          <button type="button" data-key-player="0" class="selected">P1</button>
-          <button type="button" data-key-player="1">P2</button>
-          <button type="button" data-key-player="2">P3</button>
-          <button type="button" data-key-player="3">P4</button>
-        </div>
+        <div id="keyPlayerTabs" class="key-player-tabs" aria-label="플레이어 1 키 설정"><span>P1</span></div>
         <div id="keyBindings" class="key-bindings"></div>
         <p id="bindingHint" class="binding-hint">바꿀 키를 선택하세요.</p>
+        <div class="accessibility-settings">
+          <b>접근성 및 효과</b>
+          <label><input id="reducedMotionSetting" type="checkbox"><span>화면 흔들림 줄이기</span></label>
+          <label><input id="reducedEffectsSetting" type="checkbox"><span>입자와 시각 효과 줄이기</span></label>
+          <label><input id="highContrastSetting" type="checkbox"><span>장애물 고대비 표시</span></label>
+        </div>
         <div class="settings-actions">
           <button id="resetKeysButton" class="text-button" type="button">현재 플레이어 기본값</button>
           <button id="closeSettingsButton" class="primary-button" type="button">설정 완료</button>
@@ -164,9 +191,25 @@
           <span><kbd>SHIFT</kbd><b>부스터</b></span>
           <span><kbd>E</kbd><b>브레이크</b></span>
         </div>
-        <p class="tutorial-note">연습장 바닥에도 조작법이 표시됩니다. 네 기능을 직접 한 번씩 사용하면 선택한 첫 라운드가 바로 시작됩니다.</p>
+        <p class="tutorial-note">연습장 바닥에도 조작법이 표시됩니다. 네 기능을 직접 한 번씩 사용하면 튜토리얼이 끝나고 메인 화면으로 돌아옵니다.</p>
         <button id="startTutorialButton" class="primary-button" type="button"><span>실습 튜토리얼 시작</span><kbd>START</kbd></button>
-        <button id="skipTutorialButton" class="text-button" type="button">이번에는 건너뛰고 첫 판 시작</button>
+        <button id="skipTutorialButton" class="text-button" type="button">메인 화면으로</button>
+      </div>
+    </section>
+
+    <section id="extremeRulesScreen" class="screen modal-screen" aria-labelledby="extremeRulesTitle">
+      <div class="tutorial-card extreme-rules-card glass">
+        <p class="eyebrow">EXTREME RULES · FIRST NOTICE</p>
+        <h2 id="extremeRulesTitle">극한 모드 제한 규칙</h2>
+        <ul>
+          <li>브레이크를 사용할 수 없습니다.</li>
+          <li>이동 궤적 안내가 표시되지 않습니다.</li>
+          <li>장애물과 추적자의 움직임이 더 빨라집니다.</li>
+          <li>전원이 쓰러지면 시작 지점부터 다시 진행합니다.</li>
+          <li>구조된 플레이어도 시작 지점에서 부활합니다.</li>
+        </ul>
+        <button id="confirmExtremeRulesButton" class="primary-button" type="button">규칙 확인하고 시작</button>
+        <button id="cancelExtremeRulesButton" class="text-button" type="button">메인 화면으로</button>
       </div>
     </section>
 
@@ -236,10 +279,21 @@
         </div>
         <div id="customUnlocked" class="is-hidden">
           <div class="custom-toolbar"><p>클리어 검증을 마친 커스텀 맵</p><button id="showCustomCreatorButton" class="secondary-button" type="button">＋ 새 맵 만들기</button></div>
+          <div class="custom-list-controls">
+            <label class="field-label">맵 이름 검색<input id="customMapSearch" type="search" maxlength="30" placeholder="검색할 맵 이름"></label>
+            <label class="field-label">태그<select id="customMapTagFilter"><option value="all">전체 태그</option><option value="beginner">초보 추천</option><option value="precision">정밀 조작</option><option value="coop">협동</option><option value="trap">함정</option><option value="short">짧은 맵</option></select></label>
+            <label class="field-label">정렬<select id="customMapSort"><option value="newest">최신 등록순</option><option value="rating">별점 높은순</option><option value="clear-rate">클리어율 높은순</option><option value="favorites">즐겨찾기</option></select></label>
+          </div>
           <form id="customMapForm" class="custom-create-form is-hidden">
             <div class="custom-meta-fields">
               <label class="field-label">맵 이름<input id="customMapName" maxlength="18" placeholder="나의 탈출 코스" required></label>
               <label class="field-label">난이도<select id="customMapDifficulty"><option value="1">1 · 연습</option><option value="2">2 · 보통</option><option value="3" selected>3 · 어려움</option><option value="4">4 · 극한</option><option value="5">5 · 혼돈</option></select></label>
+            </div>
+            <fieldset class="custom-tag-fields"><legend>맵 태그 · 최대 3개</legend><label><input type="checkbox" name="customMapTag" value="beginner">초보 추천</label><label><input type="checkbox" name="customMapTag" value="precision">정밀 조작</label><label><input type="checkbox" name="customMapTag" value="coop">협동</label><label><input type="checkbox" name="customMapTag" value="trap">함정</label><label><input type="checkbox" name="customMapTag" value="short">짧은 맵</label></fieldset>
+            <div class="custom-floor-size-fields">
+              <label class="field-label">바닥 너비<input id="customFloorWidth" type="number" min="200" max="1600" step="1" value="800"></label>
+              <label class="field-label">바닥 높이<input id="customFloorHeight" type="number" min="200" max="900" step="1" value="400"></label>
+              <p>1 단위로 입력할 수 있습니다. 새 바닥 또는 선택한 바닥에 즉시 적용됩니다.</p>
             </div>
             <div class="custom-editor-heading"><div><b>MAP EDITOR</b><small>도구를 고른 뒤 맵을 터치해 직접 배치하세요</small></div><span id="customEditorStatus">시작점과 종료 존을 지정하세요</span></div>
             <div id="customEditorTools" class="custom-editor-tools" role="toolbar" aria-label="맵 편집 도구">
@@ -258,11 +312,13 @@
               <button type="button" data-editor-tool="floor-safe"><i class="tool-floor-safe"></i>안전 바닥</button>
               <button type="button" data-editor-tool="floor-ice"><i class="tool-floor-ice"></i>빙판</button>
               <button type="button" data-editor-tool="floor-black"><i class="tool-floor-black"></i>초저마찰</button>
+              <button type="button" data-editor-tool="floor-resize"><i class="tool-floor-resize"></i>바닥 선택·크기</button>
               <button type="button" data-editor-tool="erase"><i class="tool-erase"></i>지우개</button>
             </div>
             <div class="custom-editor-stage"><canvas id="customMapEditor" width="860" height="320" aria-label="커스텀 맵 편집 영역"></canvas></div>
-            <div class="custom-editor-footer"><span>바닥 도구는 800×400 영역의 마찰을 바꿉니다 · 우클릭으로 지울 수 있습니다</span><div><button id="undoCustomEditButton" type="button">되돌리기</button><button id="clearCustomEditButton" type="button">장애물 비우기</button></div></div>
+            <div class="custom-editor-footer"><span id="customFloorSizeHint">바닥 도구 크기 800×400 · 우클릭으로 지울 수 있습니다</span><div><button id="undoCustomEditButton" type="button">되돌리기</button><button id="clearCustomEditButton" type="button">장애물 비우기</button></div></div>
             <p class="custom-verification-note"><b>등록 조건</b> 테스트 플레이에서 제작자가 직접 종료 존까지 클리어해야 목록에 등록됩니다.</p>
+            <label class="field-label custom-test-start">테스트 시작 위치<select id="customTestCheckpoint"><option value="0">처음부터 전체 검증</option></select><small>구간 테스트는 편집 확인용이며 공유 등록에는 전체 클리어가 필요합니다.</small></label>
             <div class="custom-form-actions"><button id="cancelCustomCreatorButton" class="text-button" type="button">취소</button><button class="primary-button" type="submit">테스트 플레이</button></div>
           </form>
           <div id="customMapList" class="custom-map-list"></div>
@@ -280,10 +336,10 @@
           <div><small>기록</small><b id="resultTime">00:00.00</b></div>
           <div><small>사망</small><b id="resultDeaths">0</b></div>
           <div><small>구조</small><b id="resultRescues">0</b></div>
-          <div><small>배율</small><b id="resultMultiplier">×1.00</b></div>
         </div>
         <div id="rankings" class="rankings" aria-label="플레이어 도착 순위"></div>
         <p id="recordMessage" class="record-message"></p>
+        <section id="engagementResult" class="engagement-result is-hidden"><div><small>RUN PROGRESS</small><b id="resultMedal">FINISH</b></div><div><small>REWARD</small><b id="resultXp">+0 XP</b></div><p id="resultMissionProgress"></p></section>
         <form id="customReviewForm" class="custom-review-form is-hidden">
           <div><small>CUSTOM MAP REVIEW</small><b id="customReviewMapName">이 맵은 어땠나요?</b></div>
           <div id="customReviewStars" class="custom-review-stars" role="group" aria-label="별점 선택">
@@ -297,6 +353,8 @@
           <button id="publishCustomMapButton" class="primary-button" type="button">공유 맵으로 등록하기</button>
         </div>
         <button id="againButton" class="primary-button" type="button">한 번 더 <kbd>ENTER</kbd></button>
+        <button id="nextCustomMapButton" class="secondary-button is-hidden" type="button">다음 추천 커스텀맵</button>
+        <button id="finishReplayButton" class="secondary-button is-hidden" type="button">마지막 장면 다시 보기</button>
         <button id="resultMenuButton" class="text-button" type="button">메인 메뉴</button>
       </div>
     </section>
@@ -316,6 +374,7 @@
   <script src="js/input.js"></script>
   <script src="js/courses.js"></script>
   <script src="js/custom-maps.js"></script>
+  <script src="js/engagement.js"></script>
   <script src="js/engine.js"></script>
   <script src="js/renderer.js"></script>
   <script src="vendor/trystero-0.25.3.js"></script>

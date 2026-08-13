@@ -1,4 +1,4 @@
-import { getCommunityMaps, publishMap, rateMap, reportMap } from './lib/storage.js';
+import { getCommunityMaps, publishMap, rateMap, reportMap, recordMapStats } from './lib/storage.js';
 
 const WRITE_WINDOW = 60 * 1000;
 const WRITE_LIMIT = 30;
@@ -32,6 +32,7 @@ export default async function handler(req, res) {
     if (body.action === 'publish') return res.status(201).json(await publishMap(body.code, body.map));
     if (body.action === 'rate') return res.status(200).json(await rateMap(body.code, body.clientId, body.rating));
     if (body.action === 'report') return res.status(200).json(await reportMap(body.code, body.clientId));
+    if (body.action === 'stats') return res.status(200).json(await recordMapStats(body.code, body.clientId, body.runId, body.result));
     return res.status(400).json({ error: 'Unknown action' });
   } catch (error) {
     console.error('Community map API error', error);

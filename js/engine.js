@@ -47,15 +47,79 @@ function isHole(x, y) {
   let lastTimestamp = performance.now();
   let resultData = null;
   let activeRunId = '';
+  let activeRunContext = null;
+  let lastRunOptions = {};
+  let randomMutatorEnabled = false;
+  let partyTrapRound = 0;
+  let runStartCheckpointIndex = 0;
+  let runCollectibles = [];
+  let collectedCores = 0;
+  let teamCombo = 1;
+  let teamComboTimer = 0;
+  let comboScore = 0;
+  let teamPings = [];
+  let lastEngagementResult = null;
   const TUTORIAL_KEY = 'slip-out-tutorial-complete-v1';
+  const EXTREME_RULES_KEY = 'slip-out-extreme-rules-seen-v1';
+  const BRAKE_RECHARGE_SECONDS = 10;
   let tutorialSession = { active: false, finishing: false, saved: null, progress: { move: false, jump: false, boost: false, brake: false } };
+  let pendingExtremeStart = null;
   const camera = { x: 620, y: 800, zoom: 1 };
 
+  const activeModifierId = () => activeRunContext?.modifierId || 'none';
+  const maxRunHp = () => activeModifierId() === 'fragile' ? 60 : 100;
+  const maxBrakeCharges = () => selectedMode === 'extreme' ? 0 : activeModifierId() === 'one_brake' ? 1 : 2;
+
+  function addTeamCombo(label, amount = 1) {
+    if (teamComboTimer > 0) teamCombo = clamp(teamCombo + amount, 1, 8);
+    else teamCombo = 2;
+    teamComboTimer = 8;
+    comboScore += 250 * teamCombo;
+    showToast(`${label} · TEAM COMBO ×${teamCombo}`, 1.5);
+  }
+
+  function buildRunCollectibles() {
+    const startX = checkpoints[0]?.x || 430;
+    const endX = exit.x;
+    runCollectibles = Array.from({ length: 5 }, (_, index) => {
+      const targetX = lerp(startX, endX, (index + 1) / 6);
+      const candidates = floors
+        .filter(floor => floor.x + floor.w > startX + 250 && floor.x < endX - 220)
+        .map(floor => ({ floor, distance: Math.abs(floor.x + floor.w / 2 - targetX) }))
+        .sort((a, b) => a.distance - b.distance);
+      const floor = candidates[0]?.floor || floors[0];
+      const x = clamp(targetX, floor.x + 45, floor.x + floor.w - 45);
+      const y = floor.y + floor.h * (index % 2 ? .24 : .76);
+      return { id: index, x, y: clamp(y, floor.y + 45, floor.y + floor.h - 45), collected: false, pulse: index * .7 };
+    }).filter(item => surfaceAt(item.x, item.y) && !isCheckpointSafe(item.x, item.y));
+  }
+
+  function addTeamPing(type, playerId = 0, position = null) {
+    const labels = { here: '여기로!', wait: '기다려!', help: '도와줘!', nice: '좋아요!' };
+    if (!labels[type]) return false;
+    const player = players[playerId] || players.find(item => !item.disconnected);
+    const point = position || (player?.downed ? { x: player.coreX, y: player.coreY } : player ? { x: player.x, y: player.y } : null);
+    if (!point) return false;
+    teamPings.push({ type, label: labels[type], playerId, x: point.x, y: point.y, life: 3.2, maxLife: 3.2 });
+    teamPings = teamPings.slice(-12);
+    sound.tone(type === 'help' ? 330 : type === 'nice' ? 780 : 560, .09, 'sine', .015, 690);
+    return true;
+  }
+
+  function sendTeamPing(type) {
+    if (state !== 'playing') return false;
+    const slot = window.OnlineSession?.isOnlineRun() ? window.OnlineSession.localSlot() : 0;
+    if (!addTeamPing(type, slot)) return false;
+    window.OnlineSession?.sendPing?.(type);
+    return true;
+  }
+
   function createPlayer(id, spawn) {
+    const cosmetic = id === 0 ? EngagementStore.selectedCosmetic() : null;
     return {
-      id, color: PLAYER_COLORS[id], x: spawn.x, y: spawn.y + (id - (selectedPlayers - 1) / 2) * 52,
-      vx: 0, vy: 0, r: 19, z: 0, vz: 0, hp: 100, invulnerable: .8,
-      brakeCharges: selectedMode === 'extreme' ? 0 : 2, brakeRegen: 0, brakeTimer: 0,
+      id, color: cosmetic?.color || PLAYER_COLORS[id], x: spawn.x, y: spawn.y + (id - (selectedPlayers - 1) / 2) * 52,
+      vx: 0, vy: 0, r: 19, z: 0, vz: 0, hp: maxRunHp(), invulnerable: .8, reviveGrace: 0,
+      brakeCharges: maxBrakeCharges(), brakeRegen: 0, brakeTimer: 0,
       jumpCooldown: 0, jumpCooldownMax: 2, boostCooldown: 0, boostCooldownMax: 5,
       padCooldown: 0, downed: false, escaped: false, disconnected: false, finishPlace: null, finishTime: null,
       deathCount: 0,
@@ -83,6 +147,31 @@ function isHole(x, y) {
     try { localStorage.setItem(TUTORIAL_KEY, '1'); } catch { /* storage can be disabled */ }
   }
 
+  function extremeRulesSeen() {
+    try { return localStorage.getItem(EXTREME_RULES_KEY) === '1'; } catch { return false; }
+  }
+
+  function requestExtremeRulesStart(callback, mode = selectedMode) {
+    if (mode !== 'extreme' || extremeRulesSeen()) { callback(); return true; }
+    pendingExtremeStart = callback;
+    ui.extremeRules.classList.add('is-visible');
+    return false;
+  }
+
+  function confirmExtremeRules() {
+    try { localStorage.setItem(EXTREME_RULES_KEY, '1'); } catch { /* storage can be disabled */ }
+    ui.extremeRules.classList.remove('is-visible');
+    const callback = pendingExtremeStart;
+    pendingExtremeStart = null;
+    callback?.();
+  }
+
+  function cancelExtremeRules() {
+    pendingExtremeStart = null;
+    ui.extremeRules.classList.remove('is-visible');
+    if (state === 'playing' && window.OnlineSession?.isOnlineRun()) window.OnlineSession.handleMenu();
+  }
+
   function showTutorialIntro() {
     if (state !== 'menu') return;
     ui.tutorial.classList.add('is-visible');
@@ -91,7 +180,7 @@ function isHole(x, y) {
   function requestSinglePlayerStart() {
     selectedPlayers = 1;
     if (!tutorialCompleted()) { showTutorialIntro(); return; }
-    startGame();
+    requestExtremeRulesStart(() => startGame());
   }
 
   function beginTutorial() {
@@ -112,7 +201,7 @@ function isHole(x, y) {
   function restoreTutorialSelection() {
     const saved = tutorialSession.saved;
     if (!saved) return;
-    selectedMode = saved.mode === 'extreme' ? 'extreme' : 'normal';
+    selectedMode = ['normal', 'extreme', 'party'].includes(saved.mode) ? saved.mode : 'normal';
     document.querySelectorAll('[data-mode]').forEach(button => button.classList.toggle('selected', button.dataset.mode === selectedMode));
     if (saved.customMap) configureCustomCourse(saved.customMap);
     else {
@@ -129,8 +218,8 @@ function isHole(x, y) {
     tutorialSession.finishing = false;
     ui.tutorialCoach.classList.remove('is-visible');
     selectedPlayers = 1;
-    startGame();
-    showToast('튜토리얼 완료 · 선택한 첫 라운드를 시작합니다!', 3);
+    returnToMenu();
+    showToast('튜토리얼 완료 · 메인 화면에서 코스와 모드를 선택하세요.', 3);
   }
 
   function skipTutorial() {
@@ -138,7 +227,6 @@ function isHole(x, y) {
     saveTutorialCompleted();
     ui.tutorial.classList.remove('is-visible');
     selectedPlayers = 1;
-    startGame();
   }
 
   function updateTutorialProgress(input) {
@@ -155,7 +243,7 @@ function isHole(x, y) {
     });
     if (Object.values(progress).every(Boolean)) {
       tutorialSession.finishing = true;
-      showCenter('TRAINING COMPLETE', '네 가지 조작 확인 · 첫 라운드로 이동합니다', 1.25, '#b4ff62');
+      showCenter('TRAINING COMPLETE', '네 가지 조작 확인 · 메인 화면으로 돌아갑니다', 1.25, '#b4ff62');
       setTimeout(finishTutorial, 1250);
     }
   }
@@ -166,27 +254,51 @@ function isHole(x, y) {
 
   function startGame(options = {}) {
     sound.init();
-    if (options.tutorial === true) configureTutorialCourse();
+    const priorState = state;
+    const providedOptions = Object.keys(options).length > 0;
+    const runOptions = providedOptions ? { ...options } : priorState === 'results' ? { ...lastRunOptions } : {};
+    if (runOptions.tutorial === true) configureTutorialCourse();
     else configureSelectedCourse();
+    if (selectedMode === 'party') {
+      partyTrapRound = Number.isInteger(Number(runOptions.partyRound))
+        ? clamp(Number(runOptions.partyRound), 0, 12)
+        : priorState === 'results' ? partyTrapRound + 1 : 0;
+      applyPartyTrapRound(partyTrapRound);
+    } else partyTrapRound = 0;
+    configureCoopGates(selectedPlayers);
+    lastRunOptions = { ...runOptions };
     state = 'playing';
     activeRunId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     worldTime = 0; runTime = 0; deaths = 0; rescues = 0; reviveChoiceSequence = 0; checkpointIndex = 0;
     wipeTimer = 0; exitActive = false; exitTimer = exitDuration(); escapeOrder = []; particles = []; resultData = null;
-    players = Array.from({ length: selectedPlayers }, (_, i) => createPlayer(i, checkpoints[0]));
+    collectedCores = 0; teamCombo = 1; teamComboTimer = 0; comboScore = 0; teamPings = []; lastEngagementResult = null;
+    const customCode = selectedCustomMap ? (() => { try { return CustomMapStore.serialize(selectedCustomMap); } catch { return ''; } })() : '';
+    const modifier = runOptions.daily === true
+      ? EngagementStore.dailyChallenge().modifier
+      : EngagementStore.MODIFIERS[runOptions.modifier]
+        ? runOptions.modifier
+        : randomMutatorEnabled ? EngagementStore.randomModifier(activeRunId) : 'none';
+    activeRunContext = EngagementStore.beginRun({ mapIndex: selectedMap, mode: selectedMode, customCode, daily: runOptions.daily === true, modifier });
+    runStartCheckpointIndex = clamp(Number(runOptions.testCheckpoint) || 0, 0, Math.max(0, checkpoints.length - 1));
+    checkpointIndex = runStartCheckpointIndex;
+    players = Array.from({ length: selectedPlayers }, (_, i) => createPlayer(i, checkpoints[runStartCheckpointIndex] || checkpoints[0]));
+    buildRunCollectibles();
     resetDynamics();
     camera.x = 560; camera.y = 800; camera.zoom = 1;
-    startCountdown = options.tutorial === true ? 0 : 3.25;
+    startCountdown = runOptions.tutorial === true ? 0 : 3.25;
     ui.menu.classList.remove('is-visible');
     ui.results.classList.remove('is-visible');
     ui.pause.classList.remove('is-visible');
     ui.settings.classList.remove('is-visible');
     ui.tutorial.classList.remove('is-visible');
+    ui.extremeRules.classList.remove('is-visible');
     clearToast();
     ui.reviveChoice.classList.remove('show');
     ui.hud.classList.add('is-visible');
     buildPlayerHud();
     updateMobileVisibility();
-    showCenter(options.tutorial === true ? 'CONTROL TRAINING' : '3', options.tutorial === true ? '바닥 안내를 따라 네 기능을 모두 사용하세요' : `${currentCourse.name} · 관성을 느낄 준비를 하세요`, options.tutorial === true ? 1.4 : .8);
+    const modifierLabel = activeRunContext.modifierId === 'none' ? '' : ` · ${activeRunContext.modifier.name}`;
+    showCenter(runOptions.tutorial === true ? 'CONTROL TRAINING' : '3', runOptions.tutorial === true ? '바닥 안내를 따라 네 기능을 모두 사용하세요' : `${currentCourse.name}${modifierLabel}`, runOptions.tutorial === true ? 1.4 : .8);
   }
 
   function returnToMenu() {
@@ -203,10 +315,13 @@ function isHole(x, y) {
     ui.settings.classList.remove('is-visible');
     ui.reviveChoice.classList.remove('show');
     ui.tutorial.classList.remove('is-visible');
+    ui.extremeRules.classList.remove('is-visible');
     ui.tutorialCoach.classList.remove('is-visible');
     clearToast();
+    lastRunOptions = {};
     updateMobileVisibility();
     camera.x = 800; camera.y = 800; camera.zoom = .9;
+    window.refreshEngagementMenu?.();
   }
 
   function togglePause() {
@@ -220,12 +335,13 @@ function isHole(x, y) {
   }
 
   function buildPlayerHud() {
-    ui.playerHud.innerHTML = players.filter(p => !p.disconnected).map(p => `
+    const localSlot = window.OnlineSession?.isOnlineRun() ? window.OnlineSession.localSlot() : 0;
+    ui.playerHud.innerHTML = players.filter(p => !p.disconnected && p.id === localSlot).map(p => `
       <div class="player-chip" id="playerChip${p.id}" style="--player:${p.color}">
         <div class="chip-top"><span>P${p.id + 1}</span><span class="chip-state">ACTIVE</span></div>
         <div class="hp">${'<i class="on"></i>'.repeat(5)}</div>
         <div class="chip-bottom">
-          <div class="charges"><i class="on"></i><i class="on"></i></div>
+          <div class="charges"><i class="on"></i><i class="on"></i><small class="brake-recharge">BRAKE READY</small></div>
           <div class="ability-cooldowns">
             <div class="ability jump-cd" style="--ready:100%"><span><b>JUMP</b><em>READY</em></span></div>
             <div class="ability boost-cd" style="--ready:100%"><span><b>BOOST</b><em>READY</em></span></div>
@@ -271,6 +387,7 @@ function isHole(x, y) {
   }
 
   function spawnParticles(x, y, color, count = 12, speed = 150) {
+    if (EngagementStore.settings().reducedEffects) count = Math.max(2, Math.ceil(count * .35));
     for (let i = 0; i < count; i++) {
       const angle = Math.random() * TAU;
       const velocity = speed * (.35 + Math.random() * .75);
@@ -286,12 +403,14 @@ function isHole(x, y) {
     player.reviveQueuedAt = null;
     player.reviveChoice = null;
     player.reviveChoiceRemaining = 0;
+    player.reviveGrace = 0;
     player.coreX = player.lastGroundX;
     player.coreY = player.lastGroundY;
     player.vx = player.vy = 0;
     deaths++;
     player.deathCount++;
-    shake = Math.max(shake, 15);
+    EngagementStore.recordDeath({ x: player.coreX, y: player.coreY });
+    if (!EngagementStore.settings().reducedMotion) shake = Math.max(shake, 15);
     spawnParticles(player.coreX, player.coreY, player.color, 28, 230);
     sound.down();
     showToast(`P${player.id + 1} 구조 신호 — 코어에 접촉해 부활 연결`);
@@ -349,7 +468,7 @@ function isHole(x, y) {
     player.reviveChoiceRemaining = 5;
     prepareReviveChoiceInput();
     spawnParticles(player.coreX, player.coreY, '#b4ff62', 34, 185);
-    shake = Math.max(shake, 6);
+    if (!EngagementStore.settings().reducedMotion) shake = Math.max(shake, 6);
     sound.tone(440, .12, 'sine', .024, 880);
     showCenter('CORE LINKED', `P${rescuer.id + 1} → P${player.id + 1} · 부활 위치를 선택하세요`, 1.05, '#b4ff62');
     if (!hadPendingChoice) promptReviveChoice(player);
@@ -366,13 +485,43 @@ function isHole(x, y) {
     return true;
   }
 
+  function revivePointIsSafe(x, y, radius = 28) {
+    const samples = [[0, 0], [radius, 0], [-radius, 0], [0, radius], [0, -radius]];
+    if (samples.some(([dx, dy]) => !surfaceAt(x + dx, y + dy))) return false;
+    if (pillars.some(item => dist(x, y, item.x, item.y) < radius + item.r + 16)) return false;
+    if (bumpers.some(item => dist(x, y, item.x, item.y) < radius + item.r + 20)) return false;
+    if (enemies.some(item => dist(x, y, item.x, item.y) < radius + item.r + 60)) return false;
+    if (rotors.some(item => dist(x, y, item.x, item.y) < item.length / 2 + radius + 24)) return false;
+    if (lasers.some(item => {
+      const dx = item.x2 - item.x1, dy = item.y2 - item.y1;
+      const t = clamp(((x - item.x1) * dx + (y - item.y1) * dy) / Math.max(1, dx * dx + dy * dy), 0, 1);
+      return dist(x, y, item.x1 + dx * t, item.y1 + dy * t) < radius + 24;
+    })) return false;
+    if (movers.some(item => pointInRect(x, y, { x: item.x - radius - 12, y: item.y - radius - 12, w: item.w + radius * 2 + 24, h: item.h + radius * 2 + 24 }))) return false;
+    if (gates.some(item => !item.open && pointInRect(x, y, { x: item.x - radius - 12, y: item.y - radius - 12, w: item.w + radius * 2 + 24, h: item.h + radius * 2 + 24 }))) return false;
+    return true;
+  }
+
+  function findSafeRevivePosition(preferred, fallback = checkpoints[checkpointIndex] || checkpoints[0]) {
+    const candidates = [preferred];
+    for (const radius of [70, 130, 200, 280, 360]) {
+      for (let step = 0; step < 16; step++) {
+        const angle = step / 16 * TAU;
+        candidates.push({ x: preferred.x + Math.cos(angle) * radius, y: preferred.y + Math.sin(angle) * radius });
+      }
+    }
+    candidates.push(fallback, checkpoints[0]);
+    return candidates.find(point => point && revivePointIsSafe(point.x, point.y)) || fallback;
+  }
+
   function revivePlayer(player, rescuer, choice = 'core') {
     const resolvedChoice = selectedMode === 'extreme' ? 'start' : choice;
-    const spawn = resolvedChoice === 'start'
+    const requestedSpawn = resolvedChoice === 'start'
       ? checkpoints[0]
       : resolvedChoice === 'checkpoint'
         ? checkpoints[checkpointIndex]
         : { x: player.coreX, y: player.coreY };
+    const spawn = findSafeRevivePosition(requestedSpawn, checkpoints[resolvedChoice === 'start' ? 0 : checkpointIndex]);
     player.downed = false;
     player.awaitingReviveChoice = false;
     player.reviveChoice = resolvedChoice;
@@ -382,13 +531,16 @@ function isHole(x, y) {
     player.lastGroundX = player.x; player.lastGroundY = player.y;
     player.vx = resolvedChoice === 'core' ? (rescuer?.vx || 0) * .12 : 0;
     player.vy = resolvedChoice === 'core' ? (rescuer?.vy || 0) * .12 : 0;
-    player.hp = 100; player.z = 0; player.vz = 0;
-    player.invulnerable = selectedMode === 'extreme' ? 0 : .18;
+    player.hp = maxRunHp(); player.z = 0; player.vz = 0;
+    player.invulnerable = selectedMode === 'extreme' ? 1.5 : 2.5;
+    player.reviveGrace = selectedMode === 'extreme' ? 1.5 : 2.5;
     player.reviveRescuerId = null;
     player.reviveQueuedAt = null;
     player.previousInput = {};
     wipeTimer = 0;
     rescues++;
+    EngagementStore.recordEvent('rescue');
+    addTeamCombo('구조 연계');
     spawnParticles(player.x, player.y, player.color, 30, 200);
     sound.rescue();
     const locationLabel = resolvedChoice === 'start' ? '출발 지점' : resolvedChoice === 'checkpoint' ? '최신 체크포인트' : '쓰러진 위치';
@@ -408,9 +560,9 @@ function isHole(x, y) {
     players.forEach((p, i) => {
       if (p.disconnected) return;
       p.x = spawn.x - i * 36; p.y = spawn.y + (i - (players.length - 1) / 2) * 52;
-      p.vx = p.vy = p.vz = p.z = 0; p.hp = 100; p.downed = false; p.escaped = false;
+      p.vx = p.vy = p.vz = p.z = 0; p.hp = maxRunHp(); p.downed = false; p.escaped = false;
       p.invulnerable = 1; p.lastGroundX = p.x; p.lastGroundY = p.y; p.trail.length = 0;
-      p.brakeCharges = selectedMode === 'extreme' ? 0 : 2; p.brakeRegen = 0; p.exitHold = 0;
+      p.brakeCharges = maxBrakeCharges(); p.brakeRegen = 0; p.exitHold = 0;
       p.jumpCooldown = p.boostCooldown = 0; p.finishPlace = p.finishTime = null; p.previousInput = {};
       p.awaitingReviveChoice = false; p.reviveRescuerId = null; p.reviveQueuedAt = null; p.reviveChoice = null; p.reviveChoiceRemaining = 0;
     });
@@ -424,13 +576,23 @@ function isHole(x, y) {
   function setCheckpoint(index) {
     if (index <= checkpointIndex) return;
     checkpointIndex = index;
+    players.filter(player => !player.disconnected && !player.downed && !player.escaped).forEach(player => {
+      player.hp = maxRunHp();
+      player.jumpCooldown = 0;
+      player.boostCooldown = 0;
+      player.brakeCharges = maxBrakeCharges();
+      player.brakeRegen = 0;
+      player.brakeTimer = 0;
+    });
     sound.checkpoint();
+    EngagementStore.recordEvent('checkpoint');
+    addTeamCombo('체크포인트 연계');
     spawnParticles(checkpoints[index].x, checkpoints[index].y, '#54f5ff', 38, 170);
     showCenter(`SECTOR ${String(index + 1).padStart(2, '0')}`, currentCourse.zoneNames[index], 1.35, currentCourse.accent);
   }
 
   function isCheckpointSafe(x, y) {
-    return checkpoints.some(point => dist(x, y, point.x, point.y) <= 170);
+    return checkpoints.some(point => dist(x, y, point.x, point.y) <= 205);
   }
 
   function damagePlayer(player, amount, nx, ny, force = 210) {
@@ -438,10 +600,16 @@ function isHole(x, y) {
     player.hp = Math.max(0, player.hp - 20);
     player.invulnerable = .48;
     player.vx += nx * force; player.vy += ny * force;
-    shake = Math.max(shake, 8);
+    if (!EngagementStore.settings().reducedMotion) shake = Math.max(shake, 8);
     spawnParticles(player.x, player.y, '#ff5c7a', 10, 120);
     sound.hit();
     if (player.hp <= 0) downPlayer(player, '에너지 소진');
+  }
+
+  function hazardPace() {
+    const progression = [.82, .88, .94, 1, 1.06][clamp(selectedMap, 0, 4)];
+    const modifierPace = activeModifierId() === 'pulse_rush' ? 1.18 : 1;
+    return progression * (selectedMode === 'extreme' ? 1.18 : 1) * modifierPace;
   }
 
   function resolveCircleRect(player, rect, damage = 18, force = 210) {
@@ -463,8 +631,25 @@ function isHole(x, y) {
     player.x += nx * (player.r - d + 1); player.y += ny * (player.r - d + 1);
     const dot = player.vx * nx + player.vy * ny;
     if (dot < 0) { player.vx -= 1.55 * dot * nx; player.vy -= 1.55 * dot * ny; }
-    damagePlayer(player, damage, nx, ny, force);
+    if (damage > 0) damagePlayer(player, damage, nx, ny, force);
     return true;
+  }
+
+  function updateCoopGates(dt) {
+    for (const gate of coopGates) {
+      if (gate.open) continue;
+      const active = players.filter(player => !player.disconnected && !player.downed && !player.escaped);
+      const onA = active.filter(player => dist(player.x, player.y, gate.padA.x, gate.padA.y) <= gate.padA.r);
+      const onB = active.filter(player => dist(player.x, player.y, gate.padB.x, gate.padB.y) <= gate.padB.r);
+      const synchronized = onA.some(first => onB.some(second => second.id !== first.id));
+      gate.progress = clamp(gate.progress + (synchronized ? dt : -dt * 1.6), 0, 1);
+      if (gate.progress < 1) continue;
+      gate.open = true; gate.justOpened = true;
+      addTeamCombo('2인 동시 스위치');
+      spawnParticles(gate.x, gate.y + gate.h / 2, '#b4ff62', 42, 190);
+      sound.checkpoint();
+      showCenter('CO-OP GATE OPEN', '두 스위치 동기화 성공', 1.15, '#b4ff62');
+    }
   }
 
   function collideCircle(player, obstacle, damage = 12, force = 180) {
@@ -484,7 +669,7 @@ function isHole(x, y) {
 
   function collideRotor(player, rotor) {
     if (player.z > 34) return;
-    const angle = rotor.angle + worldTime * rotor.speed;
+    const angle = rotor.angle + worldTime * rotor.speed * hazardPace();
     const dx = Math.cos(angle) * rotor.length / 2;
     const dy = Math.sin(angle) * rotor.length / 2;
     const ax = rotor.x - dx, ay = rotor.y - dy, bx = rotor.x + dx, by = rotor.y + dy;
@@ -518,7 +703,8 @@ function isHole(x, y) {
 
   function collideShockwave(player, emitter) {
     if (player.z > 34) return;
-    const progress = ((worldTime + emitter.phase) % emitter.period) / emitter.period;
+    const period = emitter.period / hazardPace();
+    const progress = ((worldTime + emitter.phase) % period) / period;
     const radius = progress * emitter.maxRadius;
     const dx = player.x - emitter.x, dy = player.y - emitter.y;
     const distance = Math.hypot(dx, dy);
@@ -532,6 +718,7 @@ function isHole(x, y) {
     const input = readInput(player);
     updateTutorialProgress(input);
     player.invulnerable = Math.max(0, player.invulnerable - dt);
+    player.reviveGrace = Math.max(0, (player.reviveGrace || 0) - dt);
     player.jumpCooldown = Math.max(0, player.jumpCooldown - dt);
     player.boostCooldown = Math.max(0, player.boostCooldown - dt);
     player.padCooldown = Math.max(0, player.padCooldown - dt);
@@ -539,12 +726,12 @@ function isHole(x, y) {
     const speed = Math.hypot(player.vx, player.vy);
 
     if (input.jumpPressed && player.z <= .01 && player.jumpCooldown <= 0) {
-      player.vz = 285; player.z = .1; sound.jump();
+      player.vz = activeModifierId() === 'low_gravity' ? 340 : 285; player.z = .1; sound.jump();
       player.jumpCooldown = player.jumpCooldownMax;
       spawnParticles(player.x, player.y, player.color, 7, 75);
     }
     if (player.z > 0 || player.vz > 0) {
-      player.vz -= 760 * dt;
+      player.vz -= (activeModifierId() === 'low_gravity' ? 505 : 760) * dt;
       player.z += player.vz * dt;
       if (player.z <= 0) { player.z = 0; player.vz = 0; }
     }
@@ -560,13 +747,16 @@ function isHole(x, y) {
     }
 
     if (selectedMode !== 'extreme' && input.brakePressed && player.brakeCharges > 0 && player.brakeTimer <= 0) {
-      player.brakeCharges--; player.brakeTimer = .48; player.brakeRegen = 0;
+      const wasFull = player.brakeCharges === 2;
+      player.brakeCharges--; player.brakeTimer = .48;
+      EngagementStore.recordEvent('brake');
+      if (wasFull) player.brakeRegen = 0;
       sound.brake(); spawnParticles(player.x, player.y, '#d8fbff', 12, 85);
     }
     player.brakeTimer = Math.max(0, player.brakeTimer - dt);
-    if (selectedMode !== 'extreme' && player.brakeCharges < 2) {
+    if (selectedMode !== 'extreme' && player.brakeCharges < maxBrakeCharges()) {
       player.brakeRegen += dt;
-      if (player.brakeRegen >= 4.5) { player.brakeCharges++; player.brakeRegen = 0; sound.tone(520, .08, 'sine', .015, 720); }
+      if (player.brakeRegen >= BRAKE_RECHARGE_SECONDS) { player.brakeCharges++; player.brakeRegen = 0; sound.tone(520, .08, 'sine', .015, 720); }
     }
 
     const inputLength = Math.hypot(input.x, input.y);
@@ -577,7 +767,8 @@ function isHole(x, y) {
       const turnFactor = lerp(1, .42, clamp(speed / 470, 0, 1));
       const ax = parallelX + (input.x - parallelX) * turnFactor;
       const ay = parallelY + (input.y - parallelY) * turnFactor;
-      const acceleration = surface?.type === 'safe' ? 580 : 690;
+      const accelerationScale = activeModifierId() === 'overdrive' ? 1.28 : 1;
+      const acceleration = (surface?.type === 'safe' ? 580 : 690) * accelerationScale;
       player.vx += ax * acceleration * dt; player.vy += ay * acceleration * dt;
     }
 
@@ -595,7 +786,7 @@ function isHole(x, y) {
     const drag = Math.exp(-friction * dt);
     player.vx *= drag; player.vy *= drag;
 
-    let maxSpeed = surface?.type === 'safe' ? 390 : 490;
+    let maxSpeed = (surface?.type === 'safe' ? 390 : 490) * (activeModifierId() === 'overdrive' ? 1.22 : 1);
     if (player.boostCooldown > player.boostCooldownMax - .4) maxSpeed = 680;
     const newSpeed = Math.hypot(player.vx, player.vy);
     if (newSpeed > maxSpeed) {
@@ -614,6 +805,12 @@ function isHole(x, y) {
     if (surfaceAt(player.x, player.y) && player.z <= 4) {
       player.lastGroundX = player.x; player.lastGroundY = player.y;
     } else if (!surfaceAt(player.x, player.y) && player.z <= 0) {
+      if (player.reviveGrace > 0) {
+        const safe = findSafeRevivePosition({ x: player.lastGroundX, y: player.lastGroundY });
+        player.x = safe.x; player.y = safe.y; player.vx = player.vy = 0;
+        player.lastGroundX = safe.x; player.lastGroundY = safe.y;
+        return;
+      }
       downPlayer(player, '경계 이탈');
       return;
     }
@@ -627,8 +824,17 @@ function isHole(x, y) {
     for (const emitter of shockwaves) collideShockwave(player, emitter);
     for (const shot of projectiles) collideCircle(player, shot, 32, 260);
     for (const enemy of enemies) collideCircle(player, enemy, 24, 290);
+    for (const gate of coopGates) if (!gate.open) resolveCircleRect(player, gate, 0, 0);
 
     if (player.downed) return;
+    for (const core of runCollectibles) {
+      if (core.collected || dist(player.x, player.y, core.x, core.y) >= player.r + 34) continue;
+      core.collected = true; collectedCores++;
+      EngagementStore.recordEvent('collectible');
+      addTeamCombo('SLIP CORE 획득');
+      spawnParticles(core.x, core.y, '#ffd45d', 24, 150);
+      sound.tone(620, .12, 'triangle', .025, 980);
+    }
     for (const target of players) {
       if (target.disconnected || !target.downed) continue;
       const rescueRadius = selectedMode === 'extreme' ? 34 : 41;
@@ -684,24 +890,28 @@ function isHole(x, y) {
   }
 
   function updateObstacles(dt) {
+    const pace = hazardPace();
     for (const mover of movers) {
-      const offset = Math.sin(worldTime * mover.speed + mover.phase) * mover.amp;
+      const offset = Math.sin(worldTime * mover.speed * pace + mover.phase) * mover.amp;
       mover.x = mover.baseX + (mover.axis === 'x' ? offset : 0);
       mover.y = mover.baseY + (mover.axis === 'y' ? offset : 0);
     }
     for (const gate of gates) {
-      const adjustedPeriod = gate.period / (1 + selectedMap * .045);
+      const adjustedPeriod = gate.period / pace;
+      const adjustedOpenFor = gate.openFor / pace;
       const cycle = (worldTime + gate.phase) % adjustedPeriod;
-      gate.open = cycle < gate.openFor;
+      gate.open = cycle < adjustedOpenFor;
       gate.warning = !gate.open && cycle > adjustedPeriod - .55;
     }
     for (const laser of lasers) {
-      const cycle = (worldTime + laser.phase) % laser.period;
-      laser.active = cycle < laser.onFor;
-      laser.warning = !laser.active && cycle > laser.period - .34;
+      const adjustedPeriod = laser.period / pace;
+      const adjustedOnFor = laser.onFor / pace;
+      const cycle = (worldTime + laser.phase) % adjustedPeriod;
+      laser.active = cycle < adjustedOnFor;
+      laser.warning = !laser.active && cycle > adjustedPeriod - .34;
     }
     for (const launcher of launchers) {
-      const speedScale = (selectedMode === 'extreme' ? 1.22 : 1) * (1 + selectedMap * .065);
+      const speedScale = pace;
       if (worldTime - launcher.last >= launcher.period / speedScale) {
         launcher.last = worldTime;
         const speed = 300 * speedScale;
@@ -724,7 +934,7 @@ function isHole(x, y) {
       const goalX = target ? target.x : enemy.homeX;
       const goalY = target ? target.y : enemy.homeY;
       const dir = normalize(goalX - enemy.x, goalY - enemy.y);
-      const aggression = 1 + selectedMap * .08;
+      const aggression = pace;
       enemy.vx += dir.x * 260 * aggression * dt; enemy.vy += dir.y * 260 * aggression * dt;
       const max = (target ? 235 : 115) * aggression;
       const speed = Math.hypot(enemy.vx, enemy.vy);
@@ -738,7 +948,7 @@ function isHole(x, y) {
     for (const tile of collapseTiles) {
       if (tile.state === 'idle') {
         for (const p of players) if (!p.disconnected && !p.downed && !p.escaped && p.z < 10 && pointInRect(p.x, p.y, tile)) {
-          tile.state = 'warning'; tile.timer = (selectedMode === 'extreme' ? .42 : .7) / (1 + selectedMap * .09); break;
+          tile.state = 'warning'; tile.timer = .72 / pace; break;
         }
       } else {
         tile.timer -= dt;
@@ -762,6 +972,7 @@ function isHole(x, y) {
   function updateGame(dt) {
     worldTime += dt;
     updateObstacles(dt);
+    updateCoopGates(dt);
     updateParticles(dt);
     shake *= Math.exp(-7 * dt);
     if (toastTimer > 0) {
@@ -780,6 +991,14 @@ function isHole(x, y) {
       return;
     }
     runTime += dt;
+    const localSlot = window.OnlineSession?.isOnlineRun() ? window.OnlineSession.localSlot() : 0;
+    EngagementStore.sample(runTime, players[localSlot] || players[0]);
+    if (teamComboTimer > 0) {
+      teamComboTimer = Math.max(0, teamComboTimer - dt);
+      if (teamComboTimer <= 0) teamCombo = 1;
+    }
+    teamPings.forEach(ping => { ping.life -= dt; ping.y -= dt * 8; });
+    teamPings = teamPings.filter(ping => ping.life > 0);
     for (const player of [...pendingRevivePlayers()]) {
       player.reviveChoiceRemaining = Math.max(0, player.reviveChoiceRemaining - dt);
       if (player.reviveChoiceRemaining <= 0) {
@@ -800,21 +1019,20 @@ function isHole(x, y) {
   }
 
   function updateCamera(dt) {
-    const targets = [];
-    for (const p of players) {
-      if (p.disconnected) continue;
-      if (!p.escaped && !p.downed) targets.push({ x: p.x, y: p.y });
-      else if (p.downed) targets.push({ x: p.coreX, y: p.coreY });
-    }
-    if (!targets.length) targets.push({ x: exit.x, y: exit.y });
-    const avgX = targets.reduce((s, p) => s + p.x, 0) / targets.length;
-    const avgY = targets.reduce((s, p) => s + p.y, 0) / targets.length;
-    const maxX = Math.max(...targets.map(p => Math.abs(p.x - avgX)), 0);
-    const maxY = Math.max(...targets.map(p => Math.abs(p.y - avgY)), 0);
-    const desiredZoom = clamp(Math.min(cssWidth / (maxX * 2 + 760), cssHeight / (maxY * 2 + 570)), .58, 1.06);
+    const localSlot = window.OnlineSession?.isOnlineRun() ? window.OnlineSession.localSlot() : 0;
+    const focusSlot = teammateViewSlot == null ? localSlot : teammateViewSlot;
+    const focusPlayer = players[focusSlot] || players[localSlot] || players.find(player => !player.disconnected);
+    const target = !focusPlayer
+      ? { x: exit.x, y: exit.y }
+      : focusPlayer.downed
+        ? { x: focusPlayer.coreX, y: focusPlayer.coreY }
+        : focusPlayer.escaped
+          ? { x: exit.x, y: exit.y }
+          : { x: focusPlayer.x, y: focusPlayer.y };
+    const desiredZoom = 1.02;
     const follow = 1 - Math.exp(-3.4 * dt);
-    camera.x = lerp(camera.x, avgX + 100, follow);
-    camera.y = lerp(camera.y, avgY, follow);
+    camera.x = lerp(camera.x, target.x + 100, follow);
+    camera.y = lerp(camera.y, target.y, follow);
     camera.zoom = lerp(camera.zoom, desiredZoom, 1 - Math.exp(-2.2 * dt));
     const halfW = cssWidth / camera.zoom / 2, halfH = cssHeight / camera.zoom / 2;
     camera.x = clamp(camera.x, halfW - 70, WORLD.width - halfW + 70);
@@ -825,17 +1043,26 @@ function isHole(x, y) {
     hudTimer -= dt;
     if (hudTimer > 0) return;
     hudTimer = .08;
-    const leader = players.filter(p => !p.disconnected && !p.downed && !p.escaped).reduce((best, p) => !best || p.x > best.x ? p : best, null);
+    updateTeammateViewVisibility();
+    const localSlot = window.OnlineSession?.isOnlineRun() ? window.OnlineSession.localSlot() : 0;
+    const leader = players[localSlot] && !players[localSlot].disconnected ? players[localSlot] : players.find(p => !p.disconnected && !p.downed && !p.escaped);
     const tutorialStep = tutorialSession.active ? Object.values(tutorialSession.progress).filter(Boolean).length : null;
     const zone = tutorialSession.active ? clamp(tutorialStep, 0, 4) : leader ? getZone(leader.x) : 4;
     ui.zone.textContent = `${String(zone + 1).padStart(2, '0')} / 05`;
     ui.mapValue.textContent = selectedCustomMap ? 'CM' : String(selectedMap + 1).padStart(2, '0');
     ui.time.textContent = formatTime(runTime);
-    ui.mode.textContent = selectedMode === 'extreme' ? 'EXTREME ×1.87' : 'NORMAL';
+    ui.mode.textContent = selectedMode === 'extreme' ? 'EXTREME' : selectedMode === 'party' ? `PARTY ${partyTrapRound + 1}` : 'NORMAL';
+    const modifierHud = $('activeMutatorHud');
+    if (modifierHud) modifierHud.textContent = activeRunContext?.modifier?.name || '기본 규칙';
+    if ($('collectibleHud')) $('collectibleHud').textContent = `CORE ${collectedCores} / ${runCollectibles.length}`;
+    if ($('teamComboHud')) $('teamComboHud').textContent = `TEAM ×${teamCombo}`;
     const syncingPlayer = players.find(player => !player.disconnected && !player.downed && !player.escaped && player.exitHold > 0);
+    const nearbyCoopGate = leader && coopGates.find(gate => !gate.open && Math.abs(leader.x - gate.x) < 850);
     const objectiveText = syncingPlayer
       ? `P${syncingPlayer.id + 1} 탈출 동기화 ${Math.max(0, exitDuration() - syncingPlayer.exitHold).toFixed(1)}초`
-      : exitActive ? `최종 장치 위에서 ${exitDuration()}초 유지하세요` : currentCourse.objectives[zone];
+      : nearbyCoopGate
+        ? `두 명이 SYNC 1·2 스위치를 동시에 1초간 밟으세요 · ${Math.round(nearbyCoopGate.progress * 100)}%`
+        : exitActive ? `최종 장치 위에서 ${exitDuration()}초 유지하세요` : currentCourse.objectives[zone];
     ui.objective.querySelector('b').textContent = objectiveText;
     players.filter(p => !p.disconnected).forEach(p => {
       const chip = $(`playerChip${p.id}`);
@@ -851,6 +1078,12 @@ function isHole(x, y) {
       chip.classList.toggle('revive-contact', p.awaitingReviveChoice);
       const chargeEls = chip.querySelectorAll('.charges i');
       chargeEls.forEach((el, i) => el.classList.toggle('on', i < p.brakeCharges));
+      const rechargeLabel = chip.querySelector('.brake-recharge');
+      if (rechargeLabel) rechargeLabel.textContent = selectedMode === 'extreme'
+        ? 'BRAKE OFF'
+        : p.brakeCharges >= maxBrakeCharges()
+          ? 'BRAKE READY'
+          : `+1 ${(BRAKE_RECHARGE_SECONDS - p.brakeRegen).toFixed(1)}s`;
       const cooldowns = [
         [chip.querySelector('.jump-cd'), p.jumpCooldown, p.jumpCooldownMax],
         [chip.querySelector('.boost-cd'), p.boostCooldown, p.boostCooldownMax]
@@ -875,7 +1108,11 @@ function isHole(x, y) {
         button.querySelector('small').textContent = remaining > .01 ? `${remaining.toFixed(1)}초` : button === $('mobileJump') ? '점프' : '부스터';
       });
       $('mobileBrake').classList.toggle('disabled', selectedMode === 'extreme' || p1.brakeCharges <= 0);
-      $('mobileBrake').querySelector('small').textContent = selectedMode === 'extreme' ? '사용 불가' : `${p1.brakeCharges}/2`;
+      $('mobileBrake').querySelector('small').textContent = selectedMode === 'extreme'
+        ? '사용 불가'
+        : p1.brakeCharges >= maxBrakeCharges()
+          ? `${maxBrakeCharges()}/${maxBrakeCharges()}`
+          : `${p1.brakeCharges}/${maxBrakeCharges()} · ${(BRAKE_RECHARGE_SECONDS - p1.brakeRegen).toFixed(1)}초`;
     }
   }
 
@@ -894,14 +1131,14 @@ function isHole(x, y) {
     const participants = players.filter(p => !p.disconnected);
     const escaped = participants.filter(p => p.escaped).length;
     const full = participants.length > 0 && escaped === participants.length;
-    const multiplier = selectedMode === 'extreme' ? 1.87 : 1;
-    const base = Math.max(1000, 100000 - Math.floor(runTime * 85) - deaths * 1200 + rescues * 1800 + (full ? 15000 : 0));
-    const score = Math.round(base * multiplier);
+    const base = Math.max(1000, 100000 - Math.floor(runTime * 85) - deaths * 1200 + rescues * 1800 + (full ? 15000 : 0) + comboScore);
+    const score = base;
     const key = `slip-out-best-${selectedMap}-${selectedMode}-${selectedPlayers}`;
     const oldBest = Number(localStorage.getItem(key)) || 0;
     const isRecord = score > oldBest;
     if (isRecord) localStorage.setItem(key, String(score));
-    resultData = { success, escaped, full, multiplier, score };
+    resultData = { success, escaped, full, score, time: runTime, deaths, rescues, comboScore, collectedCores, runId: activeRunId, runStartCheckpointIndex };
+    lastEngagementResult = EngagementStore.finishRun(resultData);
     ui.resultEyebrow.textContent = full ? 'PERFECT EXTRACTION' : 'RUN COMPLETE';
     ui.resultTitle.textContent = full ? '전원 탈출' : '탈출 성공';
     ui.resultSummary.textContent = full ? '누구도 버리지 않았습니다. 완벽한 팀 런입니다.' : `${participants.length}명 중 ${escaped}명이 탈출했습니다. 다음에는 모두 함께 나가세요.`;
@@ -909,7 +1146,6 @@ function isHole(x, y) {
     ui.resultTime.textContent = formatTime(runTime);
     ui.resultDeaths.textContent = String(deaths);
     ui.resultRescues.textContent = String(rescues);
-    ui.resultMultiplier.textContent = `×${multiplier.toFixed(2)}`;
     const ranked = [...participants].sort((a, b) => (a.finishPlace ?? 99) - (b.finishPlace ?? 99) || a.id - b.id);
     ui.rankings.innerHTML = ranked.map(player => `
       <div class="rank-row" style="--rank-color:${player.finishPlace ? '#dfff73' : '#718899'};--player-color:${player.color}">
@@ -918,13 +1154,44 @@ function isHole(x, y) {
         <span class="rank-deaths">사망 ${player.deathCount}회</span>
         <span>${player.finishTime == null ? '미도착' : formatTime(player.finishTime)}</span>
       </div>`).join('');
-    ui.record.textContent = isRecord ? 'NEW TEAM RECORD' : `BEST ${oldBest.toLocaleString('ko-KR')}`;
+    const medalText = lastEngagementResult?.medal ? ` · ${lastEngagementResult.medal}` : '';
+    const ghostText = lastEngagementResult?.newGhost ? ' · NEW GHOST' : '';
+    ui.record.textContent = `${isRecord ? 'NEW TEAM RECORD' : `BEST ${oldBest.toLocaleString('ko-KR')}`}${medalText}${ghostText}`;
+    const engagementResult = $('engagementResult');
+    if (engagementResult && lastEngagementResult) {
+      engagementResult.classList.remove('is-hidden');
+      $('resultMedal').textContent = lastEngagementResult.medal || (full ? 'CLEAR' : 'RETRY');
+      $('resultXp').textContent = `+${lastEngagementResult.xpEarned} XP`;
+      const completed = EngagementStore.weeklyMissions().filter(item => item.complete).length;
+      $('resultMissionProgress').textContent = `주간 미션 ${completed} / 4 · SLIP CORE ${collectedCores}개 · 콤보 보너스 ${comboScore.toLocaleString('ko-KR')}`;
+    }
+    $('finishReplayButton')?.classList.toggle('is-hidden', !EngagementStore.hasReplay());
     ui.hud.classList.remove('is-visible');
     ui.results.classList.add('is-visible');
     updateMobileVisibility();
     sound.win();
     if (full && !selectedCustomMap) window.OnlineSession?.recordFullClear(activeRunId);
     window.OnlineSession?.onRunFinished(resultData);
+  }
+
+  function beginFinishReplay() {
+    if (state !== 'results' || !EngagementStore.startReplay()) return false;
+    state = 'replay';
+    ui.results.classList.remove('is-visible');
+    showCenter('FINISH REPLAY', '마지막 8초 하이라이트', .8, '#ffd45d');
+    return true;
+  }
+
+  function updateFinishReplay(dt) {
+    const playback = EngagementStore.tickReplay(dt);
+    if (playback.frame) {
+      const follow = 1 - Math.exp(-5 * dt);
+      camera.x = lerp(camera.x, playback.frame.x, follow);
+      camera.y = lerp(camera.y, playback.frame.y, follow);
+    }
+    if (!playback.finished) return;
+    state = 'results';
+    ui.results.classList.add('is-visible');
   }
 
   function reviveDebugSnapshot() {
