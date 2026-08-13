@@ -74,8 +74,8 @@
 
   function normalizeFloor(value) {
     if (!value || !FLOOR_TYPES.has(value.type) || !finite(value.x) || !finite(value.y) || !finite(value.w) || !finite(value.h)) return null;
-    const w = clampValue(Math.round(Number(value.w)), 200, 1600);
-    const h = clampValue(Math.round(Number(value.h)), 200, 900);
+    const w = clampValue(Math.round(Number(value.w)), 200, 8440);
+    const h = clampValue(Math.round(Number(value.h)), 200, 1240);
     return {
       x: Math.round(clampValue(Number(value.x), 80, 8520 - w)),
       y: Math.round(clampValue(Number(value.y), 180, 1420 - h)),

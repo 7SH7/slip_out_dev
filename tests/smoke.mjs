@@ -55,7 +55,7 @@ function call(method, params = {}) {
 
 async function evaluate(expression) {
   const response = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-  if (response.exceptionDetails) throw new Error(response.exceptionDetails.text);
+  if (response.exceptionDetails) throw new Error(response.exceptionDetails.exception?.description || response.exceptionDetails.text);
   return response.result.value;
 }
 
@@ -98,6 +98,7 @@ try {
   assert(await evaluate(`!!document.getElementById('publicRoomList') && !!document.getElementById('createRoomForm') && !!document.getElementById('findRoomForm')`), 'Online channel browser UI is incomplete.');
   assert(await evaluate(`!!document.getElementById('roomCourse')`), 'Room course selector is missing.');
   assert(await evaluate(`!!window.EngagementStore && document.querySelectorAll('[data-mode]').length === 3 && !!document.getElementById('dailyChallengeButton') && !!document.getElementById('mutatorToggleButton') && document.querySelectorAll('[data-team-ping]').length === 4`), 'Engagement loop UI or store is incomplete.');
+  assert(await evaluate(`[...document.querySelectorAll('.mode-card')].every(card => card.scrollWidth <= card.clientWidth + 1 && card.scrollHeight <= card.clientHeight + 1)`), 'Run mode cards overflow or have mismatched dimensions.');
   assert(await evaluate(`(() => { const a=EngagementStore.dailyChallenge(new Date(2026,7,13)); const b=EngagementStore.dailyChallenge(new Date(2026,7,13)); return JSON.stringify(a)===JSON.stringify(b) && a.mapIndex>=0 && a.mapIndex<5 && a.modifier!=='none'; })()`), 'Daily challenge is not deterministic or valid.');
   await evaluate(`document.getElementById('reducedMotionSetting').checked=true; document.getElementById('reducedMotionSetting').dispatchEvent(new Event('change'))`);
   assert(await evaluate(`EngagementStore.settings().reducedMotion && document.body.classList.contains('reduce-motion')`), 'Reduced-motion accessibility setting was not applied.');
@@ -179,18 +180,19 @@ try {
   await evaluate(`(() => {
     document.getElementById('customMapName').value='SMOKE LAB'; document.getElementById('customMapDifficulty').value='3';
     document.querySelector('input[name="customMapTag"][value="coop"]').checked=true;
-    document.getElementById('customFloorWidth').value='1200'; document.getElementById('customFloorHeight').value='600';
     const canvas=document.getElementById('customMapEditor'); const rect=canvas.getBoundingClientRect();
-    const place=(tool,x,y)=>{ document.querySelector('[data-editor-tool="'+tool+'"]').click(); canvas.dispatchEvent(new PointerEvent('pointerdown',{clientX:rect.left+x/8600*rect.width,clientY:rect.top+y/1600*rect.height,button:0,bubbles:true})); };
-    place('floor-safe',400,800); place('floor-ice',8200,800);
-    place('floor-resize',400,800); document.getElementById('customFloorWidth').value='913'; document.getElementById('customFloorWidth').dispatchEvent(new Event('change')); document.getElementById('customFloorHeight').value='477'; document.getElementById('customFloorHeight').dispatchEvent(new Event('change'));
+    let pointerId=10;
+    const point=(x,y)=>({clientX:rect.left+x/8600*rect.width,clientY:rect.top+y/1600*rect.height});
+    const place=(tool,x,y)=>{ document.querySelector('[data-editor-tool="'+tool+'"]').click(); const id=pointerId++; const p=point(x,y); canvas.dispatchEvent(new PointerEvent('pointerdown',{...p,pointerId:id,button:0,buttons:1,bubbles:true})); canvas.dispatchEvent(new PointerEvent('pointerup',{...p,pointerId:id,button:0,buttons:0,bubbles:true})); };
+    const dragFloor=(tool,x1,y1,x2,y2)=>{ document.querySelector('[data-editor-tool="'+tool+'"]').click(); const id=pointerId++; const a=point(x1,y1),b=point(x2,y2); canvas.dispatchEvent(new PointerEvent('pointerdown',{...a,pointerId:id,button:0,buttons:1,bubbles:true})); canvas.dispatchEvent(new PointerEvent('pointermove',{...b,pointerId:id,button:0,buttons:1,bubbles:true})); window.__floorCountDuringDrag=OnlineSession.debug().editor.floorCount; canvas.dispatchEvent(new PointerEvent('pointerup',{...b,pointerId:id,button:0,buttons:0,bubbles:true})); };
+    dragFloor('floor-safe',100,560,1013,1037); dragFloor('floor-ice',7320,500,8520,1100);
     place('spawn',400,800); place('exit',8200,800); place('pillar',1800,500); place('rotor',3600,1000); place('laser',5900,800);
     document.getElementById('customMapForm').requestSubmit();
   })()`);
   assert((await evaluate(`window.__SLIP_OUT_DEBUG__.snapshot()`)).state === 'playing', 'Authored custom map did not enter creator test play.');
   assert(await evaluate(`CustomMapStore.list().length === ${mapCountBeforeTest}`), 'Uncleared custom map was registered before creator validation.');
   assert(await evaluate(`selectedCustomMap && selectedCustomMap.verified === false`), 'Creator test did not use an unverified draft.');
-  assert(await evaluate(`selectedCustomMap.tags.includes('coop') && selectedCustomMap.layout.floors.length === 2 && selectedCustomMap.layout.floors[0].w === 913 && selectedCustomMap.layout.floors[0].h === 477 && selectedCustomMap.layout.floors[1].w === 1200 && selectedCustomMap.layout.floors[1].h === 600 && floors.length === 2 && surfaceAt(400,800).type === 'safe' && surfaceAt(8200,800).type === 'ice' && surfaceAt(4500,800) === null`), 'Custom map tags or exact manual floor dimensions were not preserved, or an implicit base floor was generated.');
+  assert(await evaluate(`window.__floorCountDuringDrag === 1 && selectedCustomMap.tags.includes('coop') && selectedCustomMap.layout.floors.length === 2 && selectedCustomMap.layout.floors[0].w === 913 && selectedCustomMap.layout.floors[0].h === 477 && selectedCustomMap.layout.floors[1].w === 1200 && selectedCustomMap.layout.floors[1].h === 600 && floors.length === 2 && surfaceAt(400,800).type === 'safe' && surfaceAt(8200,800).type === 'ice' && surfaceAt(4500,800) === null`), 'Custom floor drag preview/commit, tags, exact dimensions, or empty-space preservation failed.');
   await evaluate(`startCountdown=0; players[0].x=exit.x; players[0].y=exit.y; players[0].exitHold=exitDuration(); escapePlayer(players[0])`);
   assert(await evaluate(`CustomMapStore.list().length === ${mapCountBeforeTest}`), 'Creator-cleared custom map was registered before explicit publication.');
   assert(await evaluate(`!document.getElementById('customValidationActions').classList.contains('is-hidden') && !document.getElementById('publishCustomMapButton').disabled`), 'Edit/publish choices were not shown after creator validation.');

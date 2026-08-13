@@ -229,11 +229,13 @@ h1 span { color: transparent; -webkit-text-stroke: 1.5px var(--cyan); }
 
 .mode-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .mode-card {
-  min-height: 67px;
-  padding: 11px;
-  display: flex;
+  min-width: 0;
+  min-height: 84px;
+  padding: 10px 8px;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   text-align: left;
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -244,7 +246,8 @@ h1 span { color: transparent; -webkit-text-stroke: 1.5px var(--cyan); }
 .mode-card:hover, .mode-card.selected { border-color: rgba(84,245,255,.72); background: rgba(21,51,70,.58); }
 .mode-card[data-mode="extreme"].selected { border-color: rgba(255,77,120,.8); background: rgba(74,20,40,.48); }
 .mode-card[data-mode="party"].selected { border-color: rgba(255,212,92,.8); background: rgba(74,58,20,.48); }
-.mode-icon { display: grid; place-items: center; flex: 0 0 30px; height: 30px; border: 1px solid; transform: rotate(45deg); }
+.mode-icon { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid; transform: rotate(45deg); }
+.mode-icon i { display:block; transform:rotate(-45deg); font:700 14px/1 "IBM Plex Mono",monospace; font-style:normal; }
 .mode-icon.safe { color: var(--cyan); }
 .mode-icon.party { color: var(--yellow); }
 .mutator-row button { width:100%; min-height:48px; padding:9px 12px; display:flex; justify-content:space-between; align-items:center; gap:12px; border:1px solid var(--line); border-radius:4px; background:rgba(4,11,21,.78); color:#7d95a7; cursor:pointer; text-align:left; }
@@ -269,11 +272,10 @@ h1 span { color: transparent; -webkit-text-stroke: 1.5px var(--cyan); }
 .sponsor-slot b { color:#8094a0; font-size:8px; }
 .sponsor-slot small { color:#506675; font-size:7px; }
 .mode-icon.danger { color: var(--danger); }
-.mode-icon::first-letter { transform: rotate(-45deg); }
-.mode-card span:nth-child(2) { min-width: 0; }
+.mode-copy { min-width:0; }
 .mode-card b, .mode-card small { display: block; }
-.mode-card b { font-size: 12px; }
-.mode-card small { margin-top: 4px; color: #70869a; font-size: 8px; white-space: nowrap; }
+.mode-card b { font-size: 10px; line-height:1.25; white-space:nowrap; }
+.mode-card small { margin-top: 4px; color: #70869a; font-size: 7px; line-height:1.38; white-space:normal; }
 
 .primary-button {
   width: 100%;
@@ -675,6 +677,7 @@ kbd, .keycap {
 .custom-editor-tools .tool-erase { border: 0; border-bottom: 5px solid #a4b2ba; transform: rotate(-35deg); }
 .custom-editor-stage { margin-top: 7px; overflow: hidden; border: 1px solid rgba(84,245,255,.25); border-radius: 4px; background: #030a12; }
 #customMapEditor { width: 100%; height: auto; min-height: 260px; display: block; cursor: crosshair; touch-action: none; }
+#customMapEditor.is-floor-drawing { cursor:crosshair; box-shadow:inset 0 0 0 2px rgba(255,216,90,.36); }
 .custom-editor-footer { min-height: 33px; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #587184; font-size: 8px; }
 .custom-editor-footer div { display: flex; gap: 5px; }
 .custom-editor-footer button { padding: 5px 7px; border: 1px solid rgba(255,255,255,.1); border-radius: 3px; background: rgba(3,11,19,.7); color: #7e95a4; font-size: 8px; cursor: pointer; }
@@ -774,7 +777,7 @@ body.high-contrast canvas { filter:contrast(1.18) saturate(1.12); }
   .mode-cards { grid-template-columns: 1fr; }
   .map-cards { grid-template-columns:repeat(4,1fr); }
   .map-cards button { height: 44px; }
-  .mode-card { min-height: 54px; }
+  .mode-card { min-height: 66px; }
   h1 { font-size: 68px; }
   .tagline { margin: 18px 0; }
   .hud-help { display: none; }

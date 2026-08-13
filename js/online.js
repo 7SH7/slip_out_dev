@@ -874,18 +874,19 @@ const OnlineSession = (() => {
   let editorLayout = { spawn: null, exit: null, floors: [], objects: [] };
   let editorHistory = [];
   let editorSelectedFloor = -1;
+  let editorFloorDrag = null;
 
   const copyEditorLayout = () => JSON.parse(JSON.stringify(editorLayout));
   const snapEditor = value => Math.round(value / 100) * 100;
 
   function editorFloorSize() {
-    const width = clamp(Math.round(Number(uiCustom.floorWidth.value) || 800), 200, 1600);
-    const height = clamp(Math.round(Number(uiCustom.floorHeight.value) || 400), 200, 900);
+    const width = clamp(Math.round(Number(uiCustom.floorWidth.value) || 800), 200, 8440);
+    const height = clamp(Math.round(Number(uiCustom.floorHeight.value) || 400), 200, 1240);
     uiCustom.floorWidth.value = String(width);
     uiCustom.floorHeight.value = String(height);
     uiCustom.floorSizeHint.textContent = editorSelectedFloor >= 0
       ? `선택 바닥 ${editorSelectedFloor + 1} · ${width}×${height} · 값을 바꾸면 즉시 적용됩니다`
-      : `새 바닥 크기 ${width}×${height} · 우클릭으로 지울 수 있습니다`;
+      : `바닥 종류 선택 후 드래그 · 클릭만 하면 ${width}×${height} · 우클릭으로 지우기`;
     return { width, height };
   }
 
@@ -920,6 +921,8 @@ const OnlineSession = (() => {
     editorLayout = { spawn: null, exit: null, floors: [], objects: [] };
     editorHistory = [];
     editorSelectedFloor = -1;
+    editorFloorDrag = null;
+    uiCustom.editor.classList.remove('is-floor-drawing');
     analyticsPreviewMode = false;
     editorAnalyticsHotspots = [];
     selectEditorTool('spawn');
@@ -927,6 +930,10 @@ const OnlineSession = (() => {
   }
 
   function selectEditorTool(tool) {
+    if (editorFloorDrag) {
+      editorFloorDrag = null;
+      uiCustom.editor.classList.remove('is-floor-drawing');
+    }
     editorTool = tool;
     if (tool !== 'floor-resize' && !tool.startsWith('floor-')) editorSelectedFloor = -1;
     uiCustom.editorTools.querySelectorAll('[data-editor-tool]').forEach(button => button.classList.toggle('selected', button.dataset.editorTool === tool));
@@ -945,6 +952,73 @@ const OnlineSession = (() => {
     const y = snapEditor(((event.clientY - rect.top) / rect.height) * WORLD.height);
     const bounds = CustomMapStore.WORLD_BOUNDS;
     return { x: clamp(x, bounds.minX, bounds.maxX), y: clamp(y, bounds.minY, bounds.maxY) };
+  }
+
+  function editorFloorPoint(event) {
+    const rect = uiCustom.editor.getBoundingClientRect();
+    const x = Math.round(((event.clientX - rect.left) / rect.width) * WORLD.width);
+    const y = Math.round(((event.clientY - rect.top) / rect.height) * WORLD.height);
+    return { x: clamp(x, 80, 8520), y: clamp(y, 180, 1420) };
+  }
+
+  function editorFloorRect(start, end) {
+    const moved = Math.abs(end.x - start.x) >= 20 || Math.abs(end.y - start.y) >= 20;
+    if (!moved) {
+      const size = editorFloorSize();
+      return {
+        x: clamp(Math.round(start.x - size.width / 2), 80, 8520 - size.width),
+        y: clamp(Math.round(start.y - size.height / 2), 180, 1420 - size.height),
+        w: size.width, h: size.height
+      };
+    }
+    let x = Math.min(start.x, end.x), y = Math.min(start.y, end.y);
+    let w = Math.abs(end.x - start.x), h = Math.abs(end.y - start.y);
+    if (w < 200) { x = end.x < start.x ? start.x - 200 : start.x; w = 200; }
+    if (h < 200) { y = end.y < start.y ? start.y - 200 : start.y; h = 200; }
+    w = clamp(Math.round(w), 200, 8440);
+    h = clamp(Math.round(h), 200, 1240);
+    return { x: clamp(Math.round(x), 80, 8520 - w), y: clamp(Math.round(y), 180, 1420 - h), w, h };
+  }
+
+  function beginEditorFloorDrag(event) {
+    if (editorLayout.floors.length >= CustomMapStore.MAX_FLOORS) {
+      showToast(`바닥 패치는 최대 ${CustomMapStore.MAX_FLOORS}개입니다.`);
+      return;
+    }
+    const point = editorFloorPoint(event);
+    editorSelectedFloor = -1;
+    editorFloorDrag = { pointerId: event.pointerId, start: point, current: point, type: editorTool.slice(6) };
+    uiCustom.editor.classList.add('is-floor-drawing');
+    try { uiCustom.editor.setPointerCapture(event.pointerId); } catch {}
+    renderCustomEditor();
+  }
+
+  function moveEditorFloorDrag(event) {
+    if (!editorFloorDrag || event.pointerId !== editorFloorDrag.pointerId) return;
+    editorFloorDrag.current = editorFloorPoint(event);
+    const floor = editorFloorRect(editorFloorDrag.start, editorFloorDrag.current);
+    uiCustom.floorWidth.value = String(floor.w);
+    uiCustom.floorHeight.value = String(floor.h);
+    uiCustom.floorSizeHint.textContent = `그리는 중 · ${floor.w}×${floor.h} · 마우스를 떼면 확정됩니다`;
+    renderCustomEditor();
+  }
+
+  function finishEditorFloorDrag(event, cancel = false) {
+    if (!editorFloorDrag || event.pointerId !== editorFloorDrag.pointerId) return;
+    const drag = editorFloorDrag;
+    if (!cancel) drag.current = editorFloorPoint(event);
+    editorFloorDrag = null;
+    uiCustom.editor.classList.remove('is-floor-drawing');
+    try { uiCustom.editor.releasePointerCapture(event.pointerId); } catch {}
+    if (cancel) { editorFloorSize(); renderCustomEditor(); return; }
+    const floor = { ...editorFloorRect(drag.start, drag.current), type: drag.type, zone: 0 };
+    pushEditorHistory();
+    editorLayout.floors.push(floor);
+    editorSelectedFloor = editorLayout.floors.length - 1;
+    uiCustom.floorWidth.value = String(floor.w);
+    uiCustom.floorHeight.value = String(floor.h);
+    editorFloorSize();
+    renderCustomEditor();
   }
 
   function eraseEditorPoint(position) {
@@ -1068,6 +1142,18 @@ const OnlineSession = (() => {
     context.strokeStyle = 'rgba(84,245,255,.08)'; context.lineWidth = 1;
     for (let x = 0; x <= WORLD.width; x += 500) { const px = x / WORLD.width * width; context.beginPath(); context.moveTo(px, 36); context.lineTo(px, height - 36); context.stroke(); }
     for (let y = 300; y <= 1300; y += 200) { const py = y / WORLD.height * height; context.beginPath(); context.moveTo(8, py); context.lineTo(width - 8, py); context.stroke(); }
+    if (editorFloorDrag) {
+      const floor = editorFloorRect(editorFloorDrag.start, editorFloorDrag.current);
+      const x = floor.x / WORLD.width * width, y = floor.y / WORLD.height * height;
+      const w = floor.w / WORLD.width * width, h = floor.h / WORLD.height * height;
+      context.save();
+      context.fillStyle = `${editorColors[editorFloorDrag.type]}44`;
+      context.strokeStyle = '#ffd85a'; context.lineWidth = 2; context.setLineDash([7, 4]);
+      context.fillRect(x, y, w, h); context.strokeRect(x, y, w, h); context.setLineDash([]);
+      context.fillStyle = '#fff2ae'; context.font = '700 8px monospace';
+      context.fillText(`${floor.w} × ${floor.h}`, x + 5, Math.max(46, y + 13));
+      context.restore();
+    }
     context.restore();
     if (editorLayout.spawn) drawEditorMarker(context, { type: 'spawn', ...editorLayout.spawn });
     if (editorLayout.exit) drawEditorMarker(context, { type: 'exit', ...editorLayout.exit });
@@ -1390,8 +1476,23 @@ const OnlineSession = (() => {
   uiCustom.editorTools.querySelectorAll('[data-editor-tool]').forEach(button => button.addEventListener('click', () => selectEditorTool(button.dataset.editorTool)));
   uiCustom.editor.addEventListener('pointerdown', event => {
     event.preventDefault();
+    if (event.button === 0 && editorTool.startsWith('floor-') && editorTool !== 'floor-resize') {
+      beginEditorFloorDrag(event);
+      return;
+    }
     placeEditorObject(editorPoint(event), event.button === 2);
   });
+  uiCustom.editor.addEventListener('pointermove', event => {
+    if (!editorFloorDrag) return;
+    event.preventDefault();
+    moveEditorFloorDrag(event);
+  });
+  uiCustom.editor.addEventListener('pointerup', event => {
+    if (!editorFloorDrag) return;
+    event.preventDefault();
+    finishEditorFloorDrag(event);
+  });
+  uiCustom.editor.addEventListener('pointercancel', event => finishEditorFloorDrag(event, true));
   uiCustom.editor.addEventListener('contextmenu', event => event.preventDefault());
   uiCustom.undo.addEventListener('click', () => {
     const previous = editorHistory.pop();
@@ -1457,8 +1558,8 @@ const OnlineSession = (() => {
     handleAgain: restartOrWait,
     handleMenu: leaveToMenu,
     recordFullClear: recordClear,
-    debugState: () => ({ role, phase, roomCode, capacity, isPublic, assignedSlot, roster: [...roster], remoteInputs: [...remoteInputs], publicRooms: [...adverts.values()] }),
-    debug: () => ({ role, phase, roomCode, capacity, isPublic, assignedSlot, roster: [...roster], remoteInputs: [...remoteInputs], publicRooms: [...adverts.values()] })
+    debugState: () => ({ role, phase, roomCode, capacity, isPublic, assignedSlot, roster: [...roster], remoteInputs: [...remoteInputs], publicRooms: [...adverts.values()], editor: { floorCount: editorLayout.floors.length, selectedFloor: editorSelectedFloor, drawingFloor: !!editorFloorDrag, dragRect: editorFloorDrag ? editorFloorRect(editorFloorDrag.start, editorFloorDrag.current) : null } }),
+    debug: () => ({ role, phase, roomCode, capacity, isPublic, assignedSlot, roster: [...roster], remoteInputs: [...remoteInputs], publicRooms: [...adverts.values()], editor: { floorCount: editorLayout.floors.length, selectedFloor: editorSelectedFloor, drawingFloor: !!editorFloorDrag, dragRect: editorFloorDrag ? editorFloorRect(editorFloorDrag.start, editorFloorDrag.current) : null } })
   };
   window.OnlineSession = api;
   return api;

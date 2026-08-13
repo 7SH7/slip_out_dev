@@ -56,16 +56,16 @@
           <div class="selector-label"><span>RUN TYPE</span><small>난이도 프리셋</small></div>
           <div id="modeSelector" class="mode-cards">
             <button type="button" data-mode="normal" class="mode-card selected">
-              <span class="mode-icon safe">◇</span>
-              <span><b>기본 탈출</b><small>브레이크 2회 · 체크포인트</small></span>
+              <span class="mode-icon safe"><i>◇</i></span>
+              <span class="mode-copy"><b>기본 탈출</b><small>브레이크 2회<br>체크포인트 회복</small></span>
             </button>
             <button type="button" data-mode="extreme" class="mode-card">
-              <span class="mode-icon danger">×</span>
-              <span><b>극한 프리셋</b><small>노브레이크 · 전멸 하드리셋</small></span>
+              <span class="mode-icon danger"><i>×</i></span>
+              <span class="mode-copy"><b>극한 프리셋</b><small>브레이크 금지<br>전멸 시 처음부터</small></span>
             </button>
             <button type="button" data-mode="party" class="mode-card">
-              <span class="mode-icon party">＋</span>
-              <span><b>함정 파티</b><small>재도전마다 함정 추가</small></span>
+              <span class="mode-icon party"><i>＋</i></span>
+              <span class="mode-copy"><b>함정 파티</b><small>재도전할수록<br>함정 누적</small></span>
             </button>
           </div>
         </div>
@@ -315,11 +315,11 @@
             </div>
             <fieldset class="custom-tag-fields"><legend>맵 태그 · 최대 3개</legend><label><input type="checkbox" name="customMapTag" value="beginner">초보 추천</label><label><input type="checkbox" name="customMapTag" value="precision">정밀 조작</label><label><input type="checkbox" name="customMapTag" value="coop">협동</label><label><input type="checkbox" name="customMapTag" value="trap">함정</label><label><input type="checkbox" name="customMapTag" value="short">짧은 맵</label></fieldset>
             <div class="custom-floor-size-fields">
-              <label class="field-label">바닥 너비<input id="customFloorWidth" type="number" min="200" max="1600" step="1" value="800"></label>
-              <label class="field-label">바닥 높이<input id="customFloorHeight" type="number" min="200" max="900" step="1" value="400"></label>
-              <p>1 단위로 입력할 수 있습니다. 새 바닥 또는 선택한 바닥에 즉시 적용됩니다.</p>
+              <label class="field-label">선택 바닥 너비<input id="customFloorWidth" type="number" min="200" max="8440" step="1" value="800"></label>
+              <label class="field-label">선택 바닥 높이<input id="customFloorHeight" type="number" min="200" max="1240" step="1" value="400"></label>
+              <p>바닥을 드래그한 뒤 1 단위 숫자로 정밀 조정할 수 있습니다.</p>
             </div>
-            <div class="custom-editor-heading"><div><b>MAP EDITOR</b><small>도구를 고른 뒤 맵을 터치해 직접 배치하세요</small></div><span id="customEditorStatus">시작점과 종료 존을 지정하세요</span></div>
+            <div class="custom-editor-heading"><div><b>MAP EDITOR</b><small>바닥 종류 선택 → 누른 채 드래그 → 떼어서 크기 확정</small></div><span id="customEditorStatus">시작점과 종료 존을 지정하세요</span></div>
             <div id="customEditorTools" class="custom-editor-tools" role="toolbar" aria-label="맵 편집 도구">
               <button type="button" data-editor-tool="spawn"><i class="tool-spawn"></i>시작점</button>
               <button type="button" data-editor-tool="exit"><i class="tool-exit"></i>종료 존</button>
@@ -340,7 +340,7 @@
               <button type="button" data-editor-tool="erase"><i class="tool-erase"></i>지우개</button>
             </div>
             <div class="custom-editor-stage"><canvas id="customMapEditor" width="860" height="320" aria-label="커스텀 맵 편집 영역"></canvas></div>
-            <div class="custom-editor-footer"><span id="customFloorSizeHint">바닥 도구 크기 800×400 · 우클릭으로 지울 수 있습니다</span><div><button id="undoCustomEditButton" type="button">되돌리기</button><button id="clearCustomEditButton" type="button">장애물 비우기</button></div></div>
+            <div class="custom-editor-footer"><span id="customFloorSizeHint">바닥 종류를 고르고 원하는 영역을 드래그하세요</span><div><button id="undoCustomEditButton" type="button">되돌리기</button><button id="clearCustomEditButton" type="button">장애물 비우기</button></div></div>
             <p class="custom-verification-note"><b>등록 조건</b> 테스트 플레이에서 제작자가 직접 종료 존까지 클리어해야 목록에 등록됩니다.</p>
             <label class="field-label custom-test-start">테스트 시작 위치<select id="customTestCheckpoint"><option value="0">처음부터 전체 검증</option></select><small>구간 테스트는 편집 확인용이며 공유 등록에는 전체 클리어가 필요합니다.</small></label>
             <div class="custom-form-actions"><button id="cancelCustomCreatorButton" class="text-button" type="button">취소</button><button class="primary-button" type="submit">테스트 플레이</button></div>
