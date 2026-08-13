@@ -184,6 +184,8 @@ const keys = new Set();
     const visible = state === 'playing' && !!window.OnlineSession?.isOnlineRun()
       && players.some(player => player.id !== localSlot && !player.disconnected);
     ui.viewTeammate.classList.toggle('is-visible', visible);
+    const localEscaped = !!players[localSlot]?.escaped;
+    ui.viewTeammate.innerHTML = localEscaped ? '팀원 자동 관전<small>누르면 대상 고정</small>' : '팀원 화면 보기<small>누르는 동안</small>';
     $('teamPingBar')?.classList.toggle('is-hidden', !visible);
     if (!visible) endTeammateView();
   }

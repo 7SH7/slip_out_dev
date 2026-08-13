@@ -56,11 +56,12 @@ function loop(timestamp) {
     $('mutatorDescription').textContent = randomMutatorEnabled ? '시작할 때 변칙 하나를 공개합니다' : '정규 규칙으로 진행합니다';
   });
   $('cosmeticButton').addEventListener('click', () => {
-    const profile = EngagementStore.profile();
-    const current = profile.cosmetics.findIndex(item => item.id === profile.selectedCosmetic.id);
-    const next = profile.cosmetics[(current + 1) % profile.cosmetics.length];
-    EngagementStore.selectCosmetic(next.id);
-    refreshEngagementMenu();
+    const profile = MetagameStore.profile();
+    const owned = MetagameStore.SKINS.filter(item => profile.ownedSkins.includes(item.id));
+    const current = owned.findIndex(item => item.id === profile.selectedSkin.id);
+    const next = owned[(current + 1) % owned.length];
+    MetagameStore.selectSkin(next.id);
+    refreshMetagameUi();
     showToast(`외형 변경 · ${next.name}`);
   });
   $('startTutorialButton').addEventListener('click', beginTutorial);
@@ -72,6 +73,7 @@ function loop(timestamp) {
   $('menuButton').addEventListener('click', () => OnlineSession.isOnlineRun() ? OnlineSession.handleMenu() : returnToMenu());
   $('againButton').addEventListener('click', () => OnlineSession.isOnlineRun() ? OnlineSession.handleAgain() : startGame());
   $('finishReplayButton').addEventListener('click', beginFinishReplay);
+  $('shareHighlightButton').addEventListener('click', shareFinishHighlight);
   $('nextCustomMapButton').addEventListener('click', () => OnlineSession.playNextCustom());
   $('resultMenuButton').addEventListener('click', () => OnlineSession.isOnlineRun() ? OnlineSession.handleMenu() : returnToMenu());
   $('settingsButton').addEventListener('click', openSettings);
@@ -97,6 +99,37 @@ function loop(timestamp) {
     if (sound.enabled) sound.tone(600, .08, 'sine', .02, 800);
   });
 
+  let metagameReturnState = 'menu';
+  function openMetagameScreen(id) {
+    if (!['menu', 'results'].includes(state)) return;
+    metagameReturnState = state; state = id === 'shopScreen' ? 'shop' : 'achievements';
+    $(id).classList.add('is-visible'); refreshMetagameUi();
+  }
+  function closeMetagameScreen(id) {
+    $(id).classList.remove('is-visible'); state = metagameReturnState;
+  }
+  $('shopButton').addEventListener('click', () => openMetagameScreen('shopScreen'));
+  $('closeShopButton').addEventListener('click', () => closeMetagameScreen('shopScreen'));
+  $('achievementButton').addEventListener('click', () => openMetagameScreen('achievementScreen'));
+  $('closeAchievementButton').addEventListener('click', () => closeMetagameScreen('achievementScreen'));
+  $('openCapsuleButton').addEventListener('click', () => {
+    const result = MetagameStore.openCapsule();
+    const panel = $('capsuleResult'); panel.classList.remove('is-hidden');
+    panel.innerHTML = result.ok
+      ? result.type === 'skin' ? `<small>${result.rarity.toUpperCase()}</small><b>${result.skin.name} 획득</b><span>새 스킨을 바로 착용했습니다.</span>` : `<small>${result.rarity.toUpperCase()}</small><b>${result.tokens} 토큰 환급</b><span>해당 등급을 모두 보유하고 있습니다.</span>`
+      : `<b>캡슐을 열 수 없습니다</b><span>${result.error}</span>`;
+    refreshMetagameUi();
+  });
+  $('rewardedAdButton').addEventListener('click', async () => {
+    const result = await CommerceBridge.showRewardedAd();
+    showToast(result.ok ? `광고 보상 +${result.tokens} 토큰` : result.error); refreshMetagameUi();
+  });
+  addEventListener('keydown', event => {
+    if (event.code !== 'Escape') return;
+    if (state === 'shop') closeMetagameScreen('shopScreen');
+    else if (state === 'achievements') closeMetagameScreen('achievementScreen');
+  });
+
   // Read-only diagnostics used by the included browser smoke test.
   Object.defineProperty(window, '__SLIP_OUT_DEBUG__', {
     value: {
@@ -107,7 +140,7 @@ function loop(timestamp) {
           floors: floors.length, holes: holes.length, pillars: pillars.length, rotors: rotors.length,
           movers: movers.length, gates: gates.length, launchers: launchers.length, collapse: collapseTiles.length,
           enemies: enemies.length, winds: winds.length, shockwaves: shockwaves.length, lasers: lasers.length, bumpers: bumpers.length,
-          coopGates: coopGates.length
+          coopGates: coopGates.length, skillGates: skillGates.length
         },
         courseValidation: {
           checkpoints: checkpoints.map(point => !!surfaceAt(point.x, point.y)),
@@ -119,6 +152,7 @@ function loop(timestamp) {
         tutorial: { active: tutorialSession.active, finishing: tutorialSession.finishing, completed: tutorialCompleted(), progress: { ...tutorialSession.progress } },
         extremeRulesSeen: extremeRulesSeen(), camera: { ...camera, localSlot: OnlineSession.isOnlineRun() ? OnlineSession.localSlot() : 0, teammateViewSlot },
         engagement: { context: activeRunContext, collectedCores, collectibleCount: runCollectibles.length, teamCombo, comboScore, partyTrapRound, randomMutatorEnabled, pings: teamPings.map(ping => ({ ...ping })), profile: EngagementStore.profile(), lastResult: lastEngagementResult },
+        metagame: { profile: MetagameStore.profile(), lastResult: lastMetagameResult, skillGates: skillGates.map(gate => ({ id: gate.id, open: gate.open, openedBy: gate.openedBy })), secretTrack: !!currentCourse.secretTrack, tethered: !!currentCourse.tethered },
         audio: sound.debug(),
         players: players.map(p => ({
           id: p.id, x: p.x, y: p.y, vx: p.vx, vy: p.vy, hp: p.hp,
@@ -141,18 +175,44 @@ function loop(timestamp) {
   configureCourse(0);
   resetDynamics();
   refreshEngagementMenu();
+  refreshMetagameUi();
   initializeTutorial();
   const staticPreview = ['127.0.0.1', 'localhost'].includes(location.hostname) && location.port === '8000';
-  if (!staticPreview) OnlineSession.refreshAdminAccess();
+  if (!staticPreview && new URLSearchParams(location.search).get('admin') === 'custom') OnlineSession.refreshAdminAccess();
   requestAnimationFrame(loop);
 
   function refreshEngagementMenu() {
     const daily = EngagementStore.dailyChallenge();
     const profile = EngagementStore.profile();
+    const metagame = MetagameStore.profile();
     $('dailyChallengeTitle').textContent = `${String(daily.mapIndex + 1).padStart(2, '0')} · ${COURSE_PRESETS[daily.mapIndex].name}`;
     const best = daily.result?.bestTime ? ` · BEST ${formatTime(daily.result.bestTime)}` : '';
     $('dailyChallengeMeta').textContent = `${daily.modifierName} · GOLD ${formatTime(daily.medalTimes.gold)}${best}`;
-    $('profileXp').textContent = `${profile.xp.toLocaleString('ko-KR')} XP · ${profile.selectedCosmetic.name}`;
-    $('profileXp').style.color = profile.selectedCosmetic.color;
+    $('profileXp').textContent = `${profile.xp.toLocaleString('ko-KR')} XP · ${metagame.selectedSkin.name}`;
+    $('profileXp').style.color = metagame.selectedSkin.color;
     $('weeklyMissionList').innerHTML = profile.weekly.map(item => `<div class="weekly-mission${item.complete ? ' is-complete' : ''}">${item.complete ? '✓' : '○'} ${item.label}<b>${Math.min(item.value, item.target)}/${item.target}</b></div>`).join('');
   }
+
+  function refreshMetagameUi() {
+    const profile = MetagameStore.profile();
+    $('topbarTokens').textContent = profile.tokens.toLocaleString('ko-KR');
+    $('shopTokens').textContent = `${profile.tokens.toLocaleString('ko-KR')} ◆`;
+    $('skinCollectionCount').textContent = `${profile.ownedSkins.length} / ${MetagameStore.SKINS.length}`;
+    $('skinShopList').innerHTML = MetagameStore.SKINS.map(skin => {
+      const owned = profile.ownedSkins.includes(skin.id), selected = profile.selectedSkin.id === skin.id;
+      const action = selected ? '<button disabled>착용 중</button>' : owned ? `<button data-equip-skin="${skin.id}">착용</button>` : skin.source === 'shop' ? `<button data-buy-skin="${skin.id}">${skin.price} ◆</button>` : `<button disabled>${skin.source === 'capsule' ? '캡슐 전용' : skin.source === 'product' ? '무료 상품 체험' : '기본 지급'}</button>`;
+      return `<article class="skin-card rarity-${skin.rarity}${selected ? ' is-selected' : ''}"><i style="--skin:${skin.color};--trail:${skin.trail}"></i><div><small>${skin.rarity.toUpperCase()}</small><b>${skin.name}</b><span>${skin.source === 'shop' ? '토큰 직접 교환' : skin.source === 'capsule' ? '무료 재화 캡슐' : skin.source === 'product' ? '미래 상품 구성' : '기본 스킨'}</span></div>${action}</article>`;
+    }).join('');
+    $('skinShopList').querySelectorAll('[data-equip-skin]').forEach(button => button.addEventListener('click', () => { MetagameStore.selectSkin(button.dataset.equipSkin); refreshMetagameUi(); }));
+    $('skinShopList').querySelectorAll('[data-buy-skin]').forEach(button => button.addEventListener('click', () => { const result = MetagameStore.buySkin(button.dataset.buySkin); showToast(result.ok ? `${result.skin.name} 획득` : result.error); refreshMetagameUi(); }));
+    $('previewProductList').innerHTML = CommerceBridge.products().map(product => `<article><div><small>향후 ${product.priceLabel} 검토</small><b>${product.name}</b><span>${product.description}</span></div><button data-preview-product="${product.id}" ${profile.claimedProducts.includes(product.id) ? 'disabled' : ''}>${profile.claimedProducts.includes(product.id) ? '체험 완료' : '현재 무료 받기'}</button></article>`).join('');
+    $('previewProductList').querySelectorAll('[data-preview-product]').forEach(button => button.addEventListener('click', () => { const result = MetagameStore.claimPreviewProduct(button.dataset.previewProduct); showToast(result.ok ? `${result.product.name} 무료 체험 적용` : result.error); refreshMetagameUi(); }));
+    $('openCapsuleButton').disabled = profile.tokens < MetagameStore.CAPSULE_COST;
+    $('openCapsuleButton').title = `EPIC 이상 확정까지 ${profile.pityRemaining}회`;
+    $('rewardedAdButton').disabled = !CommerceBridge.adsConfigured();
+    const unlocked = profile.achievements.filter(item => item.unlocked).length;
+    $('achievementSummary').textContent = `${unlocked} / ${profile.achievements.length} 완료 · 업적 보상은 모두 무료 SLIP TOKEN입니다.`;
+    $('achievementList').innerHTML = profile.achievements.map(item => `<article class="${item.unlocked ? 'is-unlocked' : ''}"><span>${item.unlocked ? '✓' : '◇'}</span><div><b>${item.name}</b><small>${item.description}</small></div><em>+${item.reward} ◆</em></article>`).join('');
+    refreshEngagementMenu();
+  }
+  window.refreshMetagameUi = refreshMetagameUi;

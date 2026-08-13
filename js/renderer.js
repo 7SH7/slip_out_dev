@@ -293,13 +293,17 @@ function drawBackground() {
     for (let i = 0; i < player.trail.length; i++) {
       const t = player.trail[i]; if (t.life <= 0) continue;
       ctx.globalAlpha = t.life * .22;
-      ctx.fillStyle = player.color; ctx.beginPath(); ctx.arc(t.x, t.y, player.r * (.35 + t.life * .4), 0, TAU); ctx.fill();
+      ctx.fillStyle = player.trailColor || player.color; ctx.beginPath(); ctx.arc(t.x, t.y, player.r * (.35 + t.life * .4), 0, TAU); ctx.fill();
     }
     ctx.globalAlpha = 1;
     const renderY = player.y - player.z * .42;
     ctx.fillStyle = `rgba(0,0,0,${.28 - Math.min(.18, player.z / 700)})`;
     ctx.beginPath(); ctx.ellipse(player.x, player.y + 9, player.r * 1.15, player.r * .62, 0, 0, TAU); ctx.fill();
     ctx.save(); ctx.translate(player.x, renderY);
+    if (player.aura) {
+      ctx.strokeStyle = player.aura; ctx.globalAlpha = .48 + Math.sin(worldTime * 4) * .18; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(0, 0, player.r + 10 + Math.sin(worldTime * 3) * 3, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
+    }
     if (player.invulnerable > 0 && Math.floor(worldTime * 18) % 2) ctx.globalAlpha = .45;
     ctx.shadowColor = player.color; ctx.shadowBlur = 20;
     const body = ctx.createRadialGradient(-7, -9, 2, 0, 0, player.r * 1.3);
@@ -409,6 +413,34 @@ function drawBackground() {
     }
   }
 
+  function drawSkillGates() {
+    for (const gate of skillGates) {
+      ctx.save(); ctx.translate(gate.terminalX, gate.terminalY);
+      ctx.fillStyle = gate.open ? 'rgba(180,255,98,.22)' : 'rgba(53,255,194,.12)';
+      ctx.strokeStyle = gate.open ? '#b4ff62' : currentCourse.accent; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(0, 0, 76 + Math.sin(worldTime * 4) * 5, 0, TAU); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = gate.open ? '#b4ff62' : '#e9fffa'; ctx.font = '800 15px "IBM Plex Mono",monospace'; ctx.textAlign = 'center';
+      ctx.fillText(gate.open ? 'UNLOCKED' : gate.label, 0, 5); ctx.restore();
+      if (!gate.open) {
+        ctx.save(); ctx.fillStyle = 'rgba(53,255,194,.14)'; ctx.strokeStyle = currentCourse.accent; ctx.lineWidth = 6;
+        roundedRect(gate.x, gate.y, gate.w, gate.h, 8); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#dffff7'; ctx.font = '800 13px "IBM Plex Mono",monospace'; ctx.textAlign = 'center';
+        ctx.save(); ctx.translate(gate.x + gate.w / 2, gate.y + gate.h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(`${gate.label} REQUIRED`, 0, 5); ctx.restore(); ctx.restore();
+      }
+    }
+  }
+
+  function drawTether() {
+    if (!currentCourse.tethered) return;
+    const linked = players.filter(player => !player.disconnected && !player.downed && !player.escaped).slice(0, 2);
+    if (linked.length < 2) return;
+    const [first, second] = linked, distance = dist(first.x, first.y, second.x, second.y);
+    ctx.save(); ctx.strokeStyle = distance > 620 ? '#ff5c8d' : distance > 420 ? '#ffd45d' : '#ff8aec';
+    ctx.lineWidth = 6; ctx.setLineDash([14, 10]); ctx.lineDashOffset = -worldTime * 70; ctx.globalAlpha = .76;
+    ctx.beginPath(); ctx.moveTo(first.x, first.y - first.z * .42); ctx.lineTo(second.x, second.y - second.z * .42); ctx.stroke();
+    ctx.setLineDash([]); ctx.restore();
+  }
+
   function drawBlackout() {
     if (state !== 'playing' || activeModifierId() !== 'blackout') return;
     const slot = window.OnlineSession?.isOnlineRun() ? window.OnlineSession.localSlot() : 0;
@@ -482,6 +514,7 @@ function drawBackground() {
     drawCheckpoints(); drawExit();
     drawRunCollectibles();
     drawCoopGates();
+    drawSkillGates();
     for (const launcher of launchers) drawLauncher(launcher);
     for (const pillar of pillars) drawPillar(pillar);
     for (const mover of movers) drawMover(mover);
@@ -495,6 +528,7 @@ function drawBackground() {
     for (const player of players) drawTrajectory(player);
     for (const player of players) drawCore(player);
     drawGhost();
+    drawTether();
     for (const player of players) drawPlayer(player);
     drawReplayRunner();
     drawTeamPings();

@@ -90,8 +90,8 @@ try {
     throw new Error(`Debug snapshot API was not initialized: ${JSON.stringify(diagnostics)} | ${runtimeErrors.join(' | ')}`);
   }
   assert(await evaluate(`document.getElementById('menu').classList.contains('is-visible')`), 'Main menu is not visible.');
-  assert(await evaluate(`JSON.stringify([...document.scripts].map(script => script.getAttribute('src')).filter(Boolean)) === JSON.stringify(['js/core.js','js/input.js','js/courses.js','js/custom-maps.js','js/engagement.js','js/engine.js','js/renderer.js','vendor/trystero-0.25.3.js','js/online.js','js/main.js'])`), 'Feature scripts were not loaded in the expected dependency order.');
-  assert(await evaluate(`document.querySelectorAll('[data-map]').length === 5`), 'Five-map selector was not rendered.');
+  assert(await evaluate(`JSON.stringify([...document.scripts].map(script => script.getAttribute('src')).filter(Boolean)) === JSON.stringify(['js/core.js','js/input.js','js/courses.js','js/custom-maps.js','js/engagement.js','js/metagame.js','js/engine.js','js/renderer.js','vendor/trystero-0.25.3.js','js/online.js','js/main.js'])`), 'Feature scripts were not loaded in the expected dependency order.');
+  assert(await evaluate(`document.querySelectorAll('[data-map]').length === 7`), 'Seven-map selector was not rendered.');
   assert(await evaluate(`document.querySelectorAll('[data-key-player]').length === 0 && document.getElementById('keyPlayerTabs').textContent.trim() === 'P1'`), 'Key settings still expose P2-P4.');
   assert(await evaluate(`!document.body.textContent.includes('게임패드') && !document.documentElement.innerHTML.includes('getGamepads')`), 'Gamepad support content is still exposed.');
   assert(await evaluate(`document.querySelectorAll('[data-players]').length === 0 && !!document.getElementById('channelButton')`), 'Legacy multiplayer count selector was not replaced by the channel entry.');
@@ -126,7 +126,7 @@ try {
   assert(await evaluate(`window.__SLIP_OUT_DEBUG__.snapshot().state === 'menu' && document.getElementById('menu').classList.contains('is-visible')`), 'Tutorial completion did not return to the main screen.');
 
   const mapProfiles = [];
-  for (let mapIndex = 0; mapIndex < 5; mapIndex++) {
+  for (let mapIndex = 0; mapIndex < 7; mapIndex++) {
     await evaluate(`document.querySelector('[data-map="${mapIndex}"]').click()`);
     const profile = await evaluate(`window.__SLIP_OUT_DEBUG__.snapshot()`);
     assert(profile.selectedMap === mapIndex, `Map ${mapIndex + 1} selection failed.`);
@@ -143,6 +143,12 @@ try {
   assert(mapProfiles[3].lasers >= 6, 'Laser-course hazards are missing.');
   assert(mapProfiles[4].winds > 0 && mapProfiles[4].shockwaves > 0 && mapProfiles[4].lasers > 0 && mapProfiles[4].bumpers > 0, 'Final course does not combine all new obstacle types.');
   assert(mapProfiles[0].rotors < mapProfiles[4].rotors && mapProfiles[0].movers < mapProfiles[4].movers && mapProfiles[0].launchers < mapProfiles[4].launchers, 'Shared obstacle density is not progressive across the five courses.');
+  assert(mapProfiles[5].skillGates === 3, 'Secret track did not install all three mechanic gates.');
+  await evaluate(`document.querySelector('[data-map="5"]').click(); startGame(); startCountdown=0; skillGates.forEach(gate=>{ const p=players[0]; p.x=gate.terminalX; p.y=gate.terminalY; updateSkillGate(p,{jumpPressed:gate.action==='jump',boostPressed:gate.action==='boost',brakePressed:gate.action==='brake'}); });`);
+  assert(await evaluate(`skillGates.length === 3 && skillGates.every(gate=>gate.open)`), 'Secret-track mechanic inputs did not open their gates.');
+  await evaluate(`returnToMenu(); document.querySelector('[data-map="6"]').click(); selectedPlayers=2; startGame(); startCountdown=0; players[0].x=600; players[1].x=1300; players[0].vx=players[1].vx=0; updateTether(.1);`);
+  assert(await evaluate(`currentCourse.tethered && players[0].vx > 0 && players[1].vx < 0`), 'Tether course did not pull separated partners together.');
+  await evaluate(`returnToMenu(); selectedPlayers=1`);
   await evaluate(`document.querySelector('[data-map="0"]').click()`);
   await evaluate(`EngagementStore.resetForTests(); selectedMode='normal'; startGame({daily:true}); startCountdown=0; for(let i=0;i<24;i++) updateGame(.1); players[0].x=exit.x; players[0].y=exit.y; escapePlayer(players[0])`);
   const dailyResult = await evaluate(`({ state, engagementVisible: !document.getElementById('engagementResult').classList.contains('is-hidden'), xp: document.getElementById('resultXp').textContent, replayVisible: !document.getElementById('finishReplayButton').classList.contains('is-hidden'), snapshot: window.__SLIP_OUT_DEBUG__.snapshot().engagement, hasReplay: EngagementStore.hasReplay() })`);
@@ -307,7 +313,7 @@ try {
   assert(await evaluate(`!document.getElementById('resultMultiplier') && !document.body.textContent.includes('배율') && !('multiplier' in (resultData || {}))`), 'Normal/Extreme score multiplier remains in UI or result data.');
   assert(runtimeErrors.length === 0, `Browser errors: ${runtimeErrors.join(' | ')}`);
 
-  console.log(JSON.stringify({ ok: true, maps: 5, mapInitialization: '5/5', customMaps: true, onlineChannelUi: true, adaptiveAudio: true, reviveChoices: ['checkpoint','core','extreme-start'], newHazards: ['wind','shockwave','laser','bumper'], soloMovement: Math.round(after.players[0].x - before.players[0].x), keyRemapping: true, healthStacks: 5, tripleCooldowns: true, mobileControls: true, localCoopPlayers: coopAfter.players.length, extremeMode: coopAfter.selectedMode, browserErrors: 0 }));
+  console.log(JSON.stringify({ ok: true, maps: 7, mapInitialization: '7/7', secretTrack: true, tetherCourse: true, customMaps: true, onlineChannelUi: true, adaptiveAudio: true, reviveChoices: ['checkpoint','core','extreme-start'], newHazards: ['wind','shockwave','laser','bumper'], soloMovement: Math.round(after.players[0].x - before.players[0].x), keyRemapping: true, healthStacks: 5, tripleCooldowns: true, mobileControls: true, localCoopPlayers: coopAfter.players.length, extremeMode: coopAfter.selectedMode, browserErrors: 0 }));
 } finally {
   try { await call('Browser.close'); } catch {}
   socket.close();

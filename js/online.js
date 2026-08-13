@@ -151,7 +151,7 @@ const OnlineSession = (() => {
         customCode: CustomMapStore.serialize(map), customName: map.name, customMap: map
       };
     }
-    return { mode: selectedMode, mapType: 'preset', mapIndex: clamp(Number(mapIndex) || 0, 0, 4) };
+    return { mode: selectedMode, mapType: 'preset', mapIndex: clamp(Number(mapIndex) || 0, 0, COURSE_PRESETS.length - 1) };
   }
 
   function applySettings(settings) {
@@ -163,7 +163,7 @@ const OnlineSession = (() => {
       decoded.name = settings.customName || decoded.name;
       configureCustomCourse(decoded);
     } else {
-      configureCourse(clamp(Number(settings.mapIndex) || 0, 0, 4));
+      configureCourse(clamp(Number(settings.mapIndex) || 0, 0, COURSE_PRESETS.length - 1));
       document.querySelectorAll('[data-map]').forEach(button => button.classList.toggle('selected', Number(button.dataset.map) === selectedMap));
     }
     resetDynamics();
@@ -402,7 +402,16 @@ const OnlineSession = (() => {
       if (role !== 'host') return;
       const slot = peerSlots.get(peerId);
       if (slot == null || !input) return;
-      remoteInputs.set(slot, sanitizeInput(input));
+      const sanitized = sanitizeInput(input);
+      remoteInputs.set(slot, sanitized);
+      const skin = MetagameStore.SKINS.find(item => item.id === sanitized.skinId);
+      const player = players[slot];
+      if (skin && player) {
+        player.color = skin.color;
+        player.trailColor = skin.trail;
+        player.aura = skin.aura || null;
+        player.skinId = skin.id;
+      }
     };
     actions.snapshot.onMessage = (snapshot, { peerId }) => {
       if (role !== 'guest' || peerId !== hostId || !snapshot || snapshot.seq <= lastSnapshotSeq) return;
@@ -598,7 +607,8 @@ const OnlineSession = (() => {
     let x = clamp(Number(input.x) || 0, -1, 1), y = clamp(Number(input.y) || 0, -1, 1);
     const magnitude = Math.hypot(x, y);
     if (magnitude > 1) { x /= magnitude; y /= magnitude; }
-    return { x, y, jump: !!input.jump, boost: !!input.boost, brake: !!input.brake, reviveChoice: input.reviveChoice || null };
+    const skinId = MetagameStore.SKINS.some(item => item.id === input.skinId) ? input.skinId : null;
+    return { x, y, jump: !!input.jump, boost: !!input.boost, brake: !!input.brake, reviveChoice: input.reviveChoice || null, skinId };
   }
 
   function getRemoteInput(slot) {
@@ -634,7 +644,7 @@ const OnlineSession = (() => {
       seq: ++sequence, worldTime, runTime, deaths, rescues, checkpointIndex, startCountdown,
       exitActive, exitTimer, wipeTimer, escapeOrder: [...escapeOrder], state,
       players: players.map(player => ({
-        id: player.id, color: player.color, x: player.x, y: player.y, vx: player.vx, vy: player.vy,
+        id: player.id, color: player.color, trailColor: player.trailColor, aura: player.aura, skinId: player.skinId, x: player.x, y: player.y, vx: player.vx, vy: player.vy,
         r: player.r, z: player.z, vz: player.vz, hp: player.hp, invulnerable: player.invulnerable, reviveGrace: player.reviveGrace,
         brakeCharges: player.brakeCharges, brakeRegen: player.brakeRegen, brakeTimer: player.brakeTimer,
         jumpCooldown: player.jumpCooldown, jumpCooldownMax: player.jumpCooldownMax,
@@ -653,7 +663,8 @@ const OnlineSession = (() => {
       gates: gates.map(item => [!!item.open, !!item.warning]),
       lasers: lasers.map(item => [!!item.active, !!item.warning]),
       collapse: collapseTiles.map(item => [item.state, item.timer]),
-      coopGates: coopGates.map(item => [item.progress, !!item.open])
+      coopGates: coopGates.map(item => [item.progress, !!item.open]),
+      skillGates: skillGates.map(item => [!!item.open, item.openedBy ?? null])
     };
   }
 
@@ -698,6 +709,7 @@ const OnlineSession = (() => {
     if (Array.isArray(snapshot.lasers)) snapshot.lasers.forEach((value, index) => { if (lasers[index]) [lasers[index].active, lasers[index].warning] = value; });
     if (Array.isArray(snapshot.collapse)) snapshot.collapse.forEach((value, index) => { if (collapseTiles[index]) [collapseTiles[index].state, collapseTiles[index].timer] = value; });
     if (Array.isArray(snapshot.coopGates)) snapshot.coopGates.forEach((value, index) => { if (coopGates[index]) [coopGates[index].progress, coopGates[index].open] = value; });
+    if (Array.isArray(snapshot.skillGates)) snapshot.skillGates.forEach((value, index) => { if (skillGates[index]) [skillGates[index].open, skillGates[index].openedBy] = value; });
   }
 
   function tick(dt) {
@@ -711,6 +723,7 @@ const OnlineSession = (() => {
       if (inputClock >= INPUT_RATE && hostId) {
         inputClock %= INPUT_RATE;
         const input = readInput(localProbe);
+        input.skinId = MetagameStore.profile().selectedSkin.id;
         actions.input.send(sanitizeInput(input), { target: hostId });
       }
       updateParticles(dt);
@@ -730,7 +743,9 @@ const OnlineSession = (() => {
     const wasCreatorValidation = !!(validationDraft && selectedCustomMap?.id === validationDraft.id && role === 'offline');
     uiReview.form.classList.add('is-hidden');
     uiValidation.actions.classList.add('is-hidden');
-    $('nextCustomMapButton')?.classList.toggle('is-hidden', !selectedCustomMap?.verified || combinedCustomMaps().length < 2 || role !== 'offline');
+    const hasPlaylistNext = !!result?.playlistNext;
+    $('nextCustomMapButton')?.classList.toggle('is-hidden', !hasPlaylistNext && (!selectedCustomMap?.verified || combinedCustomMaps().length < 2 || role !== 'offline'));
+    if ($('nextCustomMapButton')) $('nextCustomMapButton').textContent = hasPlaylistNext ? '플레이리스트 다음 맵' : '다음 추천 커스텀맵';
     if (selectedCustomMap?.verified && result?.runId) {
       const code = selectedCustomMap.communityCode || CustomMapStore.serialize(selectedCustomMap);
       communityRequest({
@@ -1277,6 +1292,15 @@ const OnlineSession = (() => {
 
   function playNextCustom() {
     if (role !== 'offline') return false;
+    const playlistCode = resultData?.playlistNext || MetagameStore.playlistCurrent();
+    if (playlistCode) {
+      const playlistMap = findPlayableMap(playlistCode);
+      if (playlistMap) {
+        playCustomSingle(playlistCode);
+        showToast(`플레이리스트 · ${playlistMap.name}`, 2.5);
+        return true;
+      }
+    }
     const maps = combinedCustomMaps();
     if (maps.length < 2) return false;
     let currentCode = '';
@@ -1294,6 +1318,27 @@ const OnlineSession = (() => {
     }).sort((a, b) => b.score - a.score);
     playCustomSingle(scored[0].map.communityCode || CustomMapStore.serialize(scored[0].map));
     showToast(`다음 추천 맵 · ${scored[0].map.name}`, 2.5);
+    return true;
+  }
+
+  function startCustomPlaylist() {
+    const maps = combinedCustomMaps();
+    if (maps.length < 2) { showToast('플레이리스트에는 공유 맵이 2개 이상 필요합니다.'); return false; }
+    const ranked = maps.map(map => {
+      const code = map.communityCode || CustomMapStore.serialize(map);
+      const rating = map.rating || CustomMapStore.getRating(map);
+      const favorite = EngagementStore.isFavorite(code) ? 20 : 0;
+      return { map, code, score: favorite + Number(rating.average || 0) * 6 + Math.random() * 5, minutes: 1.7 + Number(map.difficulty || 3) * .65 };
+    }).sort((a, b) => b.score - a.score);
+    const chosen = []; let minutes = 0;
+    for (const item of ranked) {
+      chosen.push(item); minutes += item.minutes;
+      if (minutes >= 20 || chosen.length >= 8) break;
+    }
+    if (chosen.length < Math.min(3, maps.length)) chosen.push(...ranked.slice(chosen.length, Math.min(3, maps.length)));
+    MetagameStore.startPlaylist(chosen.map(item => item.code));
+    playCustomSingle(chosen[0].code);
+    showToast(`추천 플레이리스트 시작 · ${chosen.length}개 맵 · 약 ${Math.round(minutes)}분`, 3);
     return true;
   }
 
@@ -1329,6 +1374,7 @@ const OnlineSession = (() => {
   uiCustom.menuButton.addEventListener('click', openCustomMaps);
   uiCustom.close.addEventListener('click', closeCustomMaps);
   uiCustom.showCreator.addEventListener('click', openCustomCreator);
+  $('startCustomPlaylistButton').addEventListener('click', startCustomPlaylist);
   uiCustom.search.addEventListener('input', renderCustomMapList);
   uiCustom.sort.addEventListener('change', renderCustomMapList);
   uiCustom.tagFilter.addEventListener('change', renderCustomMapList);

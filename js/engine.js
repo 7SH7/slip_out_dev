@@ -59,6 +59,10 @@ function isHole(x, y) {
   let comboScore = 0;
   let teamPings = [];
   let lastEngagementResult = null;
+  let lastMetagameResult = null;
+  let lastHighlightCode = '';
+  let activeRunMapCode = '';
+  let splitDeltaUntil = 0;
   const TUTORIAL_KEY = 'slip-out-tutorial-complete-v1';
   const EXTREME_RULES_KEY = 'slip-out-extreme-rules-seen-v1';
   const BRAKE_RECHARGE_SECONDS = 10;
@@ -115,9 +119,9 @@ function isHole(x, y) {
   }
 
   function createPlayer(id, spawn) {
-    const cosmetic = id === 0 ? EngagementStore.selectedCosmetic() : null;
+    const cosmetic = id === 0 ? MetagameStore.selectedSkin() : null;
     return {
-      id, color: cosmetic?.color || PLAYER_COLORS[id], x: spawn.x, y: spawn.y + (id - (selectedPlayers - 1) / 2) * 52,
+      id, color: cosmetic?.color || PLAYER_COLORS[id], trailColor: cosmetic?.trail || cosmetic?.color || PLAYER_COLORS[id], aura: cosmetic?.aura || null, skinId: cosmetic?.id || null, x: spawn.x, y: spawn.y + (id - (selectedPlayers - 1) / 2) * 52,
       vx: 0, vy: 0, r: 19, z: 0, vz: 0, hp: maxRunHp(), invulnerable: .8, reviveGrace: 0,
       brakeCharges: maxBrakeCharges(), brakeRegen: 0, brakeTimer: 0,
       jumpCooldown: 0, jumpCooldownMax: 2, boostCooldown: 0, boostCooldownMax: 5,
@@ -272,13 +276,16 @@ function isHole(x, y) {
     worldTime = 0; runTime = 0; deaths = 0; rescues = 0; reviveChoiceSequence = 0; checkpointIndex = 0;
     wipeTimer = 0; exitActive = false; exitTimer = exitDuration(); escapeOrder = []; particles = []; resultData = null;
     collectedCores = 0; teamCombo = 1; teamComboTimer = 0; comboScore = 0; teamPings = []; lastEngagementResult = null;
+    lastMetagameResult = null; lastHighlightCode = ''; splitDeltaUntil = 0;
     const customCode = selectedCustomMap ? (() => { try { return CustomMapStore.serialize(selectedCustomMap); } catch { return ''; } })() : '';
+    activeRunMapCode = customCode;
     const modifier = runOptions.daily === true
       ? EngagementStore.dailyChallenge().modifier
       : EngagementStore.MODIFIERS[runOptions.modifier]
         ? runOptions.modifier
         : randomMutatorEnabled ? EngagementStore.randomModifier(activeRunId) : 'none';
     activeRunContext = EngagementStore.beginRun({ mapIndex: selectedMap, mode: selectedMode, customCode, daily: runOptions.daily === true, modifier });
+    skillGates.forEach(gate => { gate.open = false; gate.openedBy = null; });
     runStartCheckpointIndex = clamp(Number(runOptions.testCheckpoint) || 0, 0, Math.max(0, checkpoints.length - 1));
     checkpointIndex = runStartCheckpointIndex;
     players = Array.from({ length: selectedPlayers }, (_, i) => createPlayer(i, checkpoints[runStartCheckpointIndex] || checkpoints[0]));
@@ -586,6 +593,15 @@ function isHole(x, y) {
     });
     sound.checkpoint();
     EngagementStore.recordEvent('checkpoint');
+    const split = MetagameStore.recordSplit({ mapIndex: selectedMap, mode: selectedMode, customCode: activeRunMapCode }, index, runTime);
+    const splitHud = $('splitDeltaHud');
+    if (splitHud) {
+      splitHud.classList.remove('is-hidden', 'is-ahead', 'is-behind');
+      const label = split.delta == null ? 'FIRST SPLIT' : `${split.delta <= 0 ? '−' : '+'}${formatTime(Math.abs(split.delta))}`;
+      splitHud.querySelector('b').textContent = label;
+      splitHud.classList.add(split.delta == null || split.delta <= 0 ? 'is-ahead' : 'is-behind');
+      splitDeltaUntil = runTime + 4;
+    }
     addTeamCombo('체크포인트 연계');
     spawnParticles(checkpoints[index].x, checkpoints[index].y, '#54f5ff', 38, 170);
     showCenter(`SECTOR ${String(index + 1).padStart(2, '0')}`, currentCourse.zoneNames[index], 1.35, currentCourse.accent);
@@ -649,6 +665,36 @@ function isHole(x, y) {
       spawnParticles(gate.x, gate.y + gate.h / 2, '#b4ff62', 42, 190);
       sound.checkpoint();
       showCenter('CO-OP GATE OPEN', '두 스위치 동기화 성공', 1.15, '#b4ff62');
+    }
+  }
+
+  function updateSkillGate(player, input) {
+    for (const gate of skillGates) {
+      if (gate.open || dist(player.x, player.y, gate.terminalX, gate.terminalY) > 115) continue;
+      const activated = gate.action === 'jump' ? input.jumpPressed : gate.action === 'boost' ? input.boostPressed : gate.action === 'brake' ? input.brakePressed : false;
+      if (!activated) continue;
+      gate.open = true; gate.openedBy = player.id;
+      addTeamCombo(`${gate.label} 인증`);
+      spawnParticles(gate.terminalX, gate.terminalY, currentCourse.accent, 44, 190);
+      sound.checkpoint();
+      showCenter(`${gate.label} PROTOCOL`, '비밀 금고 잠금 해제', 1.15, currentCourse.accent);
+    }
+  }
+
+  function updateTether(dt) {
+    if (!currentCourse.tethered) return;
+    const active = players.filter(player => !player.disconnected && !player.downed && !player.escaped).slice(0, 2);
+    if (active.length < 2) return;
+    const [first, second] = active;
+    const dx = second.x - first.x, dy = second.y - first.y, distance = Math.max(.001, Math.hypot(dx, dy));
+    const slack = 300;
+    if (distance <= slack) return;
+    const tension = Math.min(760, (distance - slack) * 2.5);
+    const nx = dx / distance, ny = dy / distance;
+    first.vx += nx * tension * dt; first.vy += ny * tension * dt;
+    second.vx -= nx * tension * dt; second.vy -= ny * tension * dt;
+    if (distance > 720) {
+      first.vx += nx * 90; first.vy += ny * 90; second.vx -= nx * 90; second.vy -= ny * 90;
     }
   }
 
@@ -802,6 +848,7 @@ function isHole(x, y) {
     }
 
     player.x += player.vx * dt; player.y += player.vy * dt;
+    updateSkillGate(player, input);
     if (surfaceAt(player.x, player.y) && player.z <= 4) {
       player.lastGroundX = player.x; player.lastGroundY = player.y;
     } else if (!surfaceAt(player.x, player.y) && player.z <= 0) {
@@ -825,6 +872,7 @@ function isHole(x, y) {
     for (const shot of projectiles) collideCircle(player, shot, 32, 260);
     for (const enemy of enemies) collideCircle(player, enemy, 24, 290);
     for (const gate of coopGates) if (!gate.open) resolveCircleRect(player, gate, 0, 0);
+    for (const gate of skillGates) if (!gate.open) resolveCircleRect(player, gate, 0, 0);
 
     if (player.downed) return;
     for (const core of runCollectibles) {
@@ -1014,13 +1062,16 @@ function isHole(x, y) {
       updateCamera(dt); updateHud(dt); return;
     }
     for (const player of players) updatePlayer(player, dt);
+    updateTether(dt);
     updateCamera(dt);
     updateHud(dt);
   }
 
   function updateCamera(dt) {
     const localSlot = window.OnlineSession?.isOnlineRun() ? window.OnlineSession.localSlot() : 0;
-    const focusSlot = teammateViewSlot == null ? localSlot : teammateViewSlot;
+    const localPlayer = players[localSlot];
+    const autoSpectator = localPlayer?.escaped ? players.find(player => player.id !== localSlot && !player.disconnected && !player.escaped) : null;
+    const focusSlot = teammateViewSlot == null ? (autoSpectator?.id ?? localSlot) : teammateViewSlot;
     const focusPlayer = players[focusSlot] || players[localSlot] || players.find(player => !player.disconnected);
     const target = !focusPlayer
       ? { x: exit.x, y: exit.y }
@@ -1056,10 +1107,14 @@ function isHole(x, y) {
     if (modifierHud) modifierHud.textContent = activeRunContext?.modifier?.name || '기본 규칙';
     if ($('collectibleHud')) $('collectibleHud').textContent = `CORE ${collectedCores} / ${runCollectibles.length}`;
     if ($('teamComboHud')) $('teamComboHud').textContent = `TEAM ×${teamCombo}`;
+    if ($('splitDeltaHud') && runTime >= splitDeltaUntil) $('splitDeltaHud').classList.add('is-hidden');
     const syncingPlayer = players.find(player => !player.disconnected && !player.downed && !player.escaped && player.exitHold > 0);
     const nearbyCoopGate = leader && coopGates.find(gate => !gate.open && Math.abs(leader.x - gate.x) < 850);
+    const nearbySkillGate = leader && skillGates.find(gate => !gate.open && Math.abs(leader.x - gate.terminalX) < 520);
     const objectiveText = syncingPlayer
       ? `P${syncingPlayer.id + 1} 탈출 동기화 ${Math.max(0, exitDuration() - syncingPlayer.exitHold).toFixed(1)}초`
+      : nearbySkillGate
+        ? `${nearbySkillGate.label} 단말 위에서 ${nearbySkillGate.action === 'jump' ? '점프' : nearbySkillGate.action === 'boost' ? '부스터' : '브레이크'}를 사용하세요`
       : nearbyCoopGate
         ? `두 명이 SYNC 1·2 스위치를 동시에 1초간 밟으세요 · ${Math.round(nearbyCoopGate.progress * 100)}%`
         : exitActive ? `최종 장치 위에서 ${exitDuration()}초 유지하세요` : currentCourse.objectives[zone];
@@ -1137,8 +1192,11 @@ function isHole(x, y) {
     const oldBest = Number(localStorage.getItem(key)) || 0;
     const isRecord = score > oldBest;
     if (isRecord) localStorage.setItem(key, String(score));
-    resultData = { success, escaped, full, score, time: runTime, deaths, rescues, comboScore, collectedCores, runId: activeRunId, runStartCheckpointIndex };
+    resultData = { success, escaped, full, score, time: runTime, deaths, rescues, comboScore, collectedCores, runId: activeRunId, runStartCheckpointIndex, mapIndex: selectedMap, mode: selectedMode, secretTrack: !!currentCourse.secretTrack, tethered: !!currentCourse.tethered };
     lastEngagementResult = EngagementStore.finishRun(resultData);
+    lastMetagameResult = MetagameStore.rewardRun(resultData, { brakesUsed: lastEngagementResult?.brakesUsed || 0, secretTrack: !!currentCourse.secretTrack, mode: selectedMode, partyRound: partyTrapRound });
+    const playlistProgress = selectedCustomMap ? MetagameStore.playlistAdvance(full) : { active: false, next: null };
+    resultData.playlistNext = playlistProgress.next || null;
     ui.resultEyebrow.textContent = full ? 'PERFECT EXTRACTION' : 'RUN COMPLETE';
     ui.resultTitle.textContent = full ? '전원 탈출' : '탈출 성공';
     ui.resultSummary.textContent = full ? '누구도 버리지 않았습니다. 완벽한 팀 런입니다.' : `${participants.length}명 중 ${escaped}명이 탈출했습니다. 다음에는 모두 함께 나가세요.`;
@@ -1165,6 +1223,13 @@ function isHole(x, y) {
       const completed = EngagementStore.weeklyMissions().filter(item => item.complete).length;
       $('resultMissionProgress').textContent = `주간 미션 ${completed} / 4 · SLIP CORE ${collectedCores}개 · 콤보 보너스 ${comboScore.toLocaleString('ko-KR')}`;
     }
+    const metagameResult = $('metagameResult');
+    if (metagameResult && lastMetagameResult) {
+      metagameResult.classList.remove('is-hidden');
+      $('resultTokens').textContent = `+${lastMetagameResult.tokensEarned} ◆`;
+      const unlocked = [...(lastMetagameResult.achievements || []), ...(playlistProgress.unlocked || [])];
+      $('resultAchievements').textContent = unlocked.length ? `업적 해금 · ${unlocked.map(item => item.name).join(' · ')}` : `보유 ${lastMetagameResult.totalTokens} 토큰 · 시즌 XP ${lastMetagameResult.seasonXp}`;
+    }
     $('finishReplayButton')?.classList.toggle('is-hidden', !EngagementStore.hasReplay());
     ui.hud.classList.remove('is-visible');
     ui.results.classList.add('is-visible');
@@ -1172,6 +1237,15 @@ function isHole(x, y) {
     sound.win();
     if (full && !selectedCustomMap) window.OnlineSession?.recordFullClear(activeRunId);
     window.OnlineSession?.onRunFinished(resultData);
+    window.refreshMetagameUi?.();
+  }
+
+  async function shareFinishHighlight() {
+    if (state !== 'results' || !EngagementStore.hasReplay()) { showToast('공유할 피니시 리플레이가 없습니다.'); return false; }
+    lastHighlightCode ||= MetagameStore.createHighlight({ map: currentCourse.name, time: resultData?.time || 0 }, EngagementStore.replayData());
+    try { await navigator.clipboard.writeText(lastHighlightCode); showToast('하이라이트 코드를 복사했습니다.', 2.4); }
+    catch { showToast(`하이라이트 코드 · ${lastHighlightCode.slice(0, 18)}…`, 3); }
+    return true;
   }
 
   function beginFinishReplay() {

@@ -125,7 +125,7 @@ async function waitFor(client, expression, timeout = 30000, label = expression) 
 }
 
 const host = await connect(endpoint);
-await fetch(`${endpoint}/json/new?${encodeURIComponent('http://127.0.0.1:8765/index.html')}`, { method: 'PUT' });
+await fetch(`${endpoint}/json/new?${encodeURIComponent('http://127.0.0.1:8123/index.html')}`, { method: 'PUT' });
 const guest = await connect(endpoint, new Set([host.pageId]));
 try {
   await Promise.all([host.evaluate(installTransportMock), guest.evaluate(installTransportMock)]);

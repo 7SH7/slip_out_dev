@@ -98,6 +98,13 @@ button { font: inherit; color: inherit; }
   cursor: pointer;
 }
 
+.topbar-actions { display: flex; align-items: center; gap: 8px; pointer-events: auto; }
+.token-button { min-height: 34px; padding: 6px 10px; display: flex; align-items: center; gap: 6px; border: 1px solid rgba(255,216,90,.3); border-radius: 4px; background: rgba(25,20,7,.72); color: #ffd85a; cursor: pointer; }
+.token-button span { font-size: 11px; }
+.token-button b { font: 700 10px "IBM Plex Mono", monospace; }
+.token-button small { color: #a58d47; font: 700 7px "IBM Plex Mono", monospace; letter-spacing: .12em; }
+.token-button:hover { border-color: #ffd85a; box-shadow: 0 0 16px rgba(255,216,90,.14); }
+
 .screen {
   position: fixed;
   inset: 0;
@@ -209,13 +216,15 @@ h1 span { color: transparent; -webkit-text-stroke: 1.5px var(--cyan); }
 .play-actions > .custom-map-button.is-locked { opacity: .62; }
 .play-actions > .custom-map-button.is-unlocked > span { color: var(--lime); box-shadow: 0 0 12px rgba(180,255,98,.22); }
 
-.map-cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.map-cards { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
 .map-cards button { min-width: 0; height: 48px; padding: 5px 3px; border: 1px solid var(--line); border-radius: 4px; background: rgba(4,11,21,.75); color: #738a9c; cursor: pointer; transition: .18s ease; }
 .map-cards b, .map-cards small { display: block; }
 .map-cards b { color: #b7ccda; font: 600 11px "IBM Plex Mono", monospace; }
 .map-cards small { margin-top: 3px; font-size: 8px; }
 .map-cards button:hover, .map-cards button.selected { border-color: var(--map-accent, var(--cyan)); background: rgba(20,48,65,.72); box-shadow: inset 0 -2px var(--map-accent, var(--cyan)); }
 .map-cards button.selected b { color: var(--map-accent, var(--cyan)); }
+.map-cards .secret-course-card { --map-accent: #c889ff; }
+.map-cards .tether-course-card { --map-accent: #ffd85a; }
 .map-description { min-height: 13px; margin: 6px 1px 0; color: #637b8f; font-size: 9px; }
 
 .mode-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
@@ -250,10 +259,15 @@ h1 span { color: transparent; -webkit-text-stroke: 1.5px var(--cyan); }
 .progression-head small { color:#617a8c; font:700 7px "IBM Plex Mono",monospace; letter-spacing:.12em; }
 .progression-head b { margin-top:2px; color:var(--cyan); font:700 11px "IBM Plex Mono",monospace; }
 .progression-head button { padding:6px 8px; border:1px solid rgba(84,245,255,.24); background:transparent; color:#83a1b0; font-size:8px; cursor:pointer; }
+.progression-head > div { display:flex; gap:5px; }
 .weekly-mission-list { margin-top:8px; display:grid; grid-template-columns:1fr 1fr; gap:5px; }
 .weekly-mission { padding:6px 7px; border-left:2px solid #536b7c; background:rgba(255,255,255,.025); color:#6f8797; font-size:7px; }
 .weekly-mission b { float:right; color:#9cb3bf; }
 .weekly-mission.is-complete { border-color:var(--lime); color:#a7c998; }
+.sponsor-slot { margin-top:9px; padding:8px 10px; display:grid; grid-template-columns:auto 1fr; gap:2px 9px; align-items:center; border:1px dashed rgba(255,255,255,.1); background:rgba(3,9,16,.42); }
+.sponsor-slot span { grid-row:1/3; padding:4px 6px; border:1px solid rgba(255,216,90,.2); color:#9d874c; font:700 7px "IBM Plex Mono",monospace; letter-spacing:.08em; }
+.sponsor-slot b { color:#8094a0; font-size:8px; }
+.sponsor-slot small { color:#506675; font-size:7px; }
 .mode-icon.danger { color: var(--danger); }
 .mode-icon::first-letter { transform: rotate(-45deg); }
 .mode-card span:nth-child(2) { min-width: 0; }
@@ -360,6 +374,11 @@ kbd, .keycap {
 .view-teammate-button small { display: block; margin-top: 3px; color: #668193; font-size: 7px; }
 .engagement-hud { position:absolute; z-index:2; top:142px; right:24px; padding:8px 10px; display:grid; gap:3px; min-width:122px; color:#7892a2; font:700 8px "IBM Plex Mono",monospace; text-align:right; }
 .engagement-hud strong { color:var(--yellow); }
+.split-delta-hud { position:absolute; z-index:2; top:84px; left:50%; min-width:150px; padding:8px 12px; transform:translateX(-50%); text-align:center; }
+.split-delta-hud small,.split-delta-hud b { display:block; }
+.split-delta-hud small { color:#6d8798; font:700 7px "IBM Plex Mono",monospace; letter-spacing:.12em; }
+.split-delta-hud b { margin-top:3px; color:var(--cyan); font:800 12px "IBM Plex Mono",monospace; }
+.split-delta-hud.is-slower b { color:var(--danger); }
 .team-ping-bar { position:absolute; z-index:3; right:24px; bottom:20px; padding:5px; display:flex; gap:4px; pointer-events:auto; }
 .team-ping-bar button { min-width:42px; padding:6px; border:1px solid rgba(255,255,255,.1); background:rgba(3,12,20,.75); color:#91a7b4; font:700 8px "IBM Plex Mono",monospace; cursor:pointer; }
 .team-ping-bar button span { display:block; margin-top:2px; color:#617a8b; font-size:6px; }
@@ -404,6 +423,60 @@ kbd, .keycap {
 
 .modal-screen { display: grid; place-items: center; background: rgba(1,5,11,.62); backdrop-filter: blur(7px); }
 #extremeRulesScreen { z-index: 35; }
+.shop-card,.achievement-card { width:min(780px,calc(100vw - 28px)); max-height:calc(100vh - 30px); padding:28px; overflow-y:auto; border-radius:8px; }
+.shop-card h2,.achievement-card h2 { margin:3px 0 0; font:900 34px "Arial Black",Impact,sans-serif; }
+.shop-balance { margin:16px 0 12px; padding:12px; display:grid; grid-template-columns:auto 1fr; gap:18px; align-items:center; border:1px solid rgba(255,216,90,.18); background:rgba(53,41,8,.2); }
+.shop-balance small,.shop-balance b { display:block; }
+.shop-balance small { color:#907c42; font:700 7px "IBM Plex Mono",monospace; letter-spacing:.1em; }
+.shop-balance b { margin-top:3px; color:#ffd85a; font:800 18px "IBM Plex Mono",monospace; }
+.shop-balance p { margin:0; color:#758b97; font-size:9px; line-height:1.55; }
+.capsule-card { padding:14px; display:flex; align-items:center; justify-content:space-between; gap:16px; border:1px solid rgba(200,137,255,.26); background:linear-gradient(110deg,rgba(60,26,86,.36),rgba(8,18,31,.58)); }
+.capsule-card h3 { margin:5px 0 3px; font-size:15px; }
+.capsule-card p { margin:0; color:#b7a2c8; font-size:9px; }
+.capsule-card small { color:#78688b; font-size:7px; }
+.capsule-card .tag { padding:3px 5px; border:1px solid rgba(180,255,98,.35); color:var(--lime); font:700 7px "IBM Plex Mono",monospace; }
+.capsule-card button { min-width:128px; padding:12px; border:1px solid #c889ff; background:rgba(100,49,139,.34); color:#ead3ff; cursor:pointer; }
+.capsule-card button b { display:block; margin-top:3px; color:#ffd85a; font-size:8px; }
+.capsule-card button:disabled { opacity:.42; cursor:not-allowed; }
+.capsule-result { margin-top:8px; padding:9px 11px; border-left:3px solid #c889ff; background:rgba(200,137,255,.08); color:#d9c3e9; font-size:9px; }
+.shop-section-heading { margin:18px 0 8px; display:flex; align-items:end; justify-content:space-between; }
+.shop-section-heading b,.shop-section-heading small { display:block; }
+.shop-section-heading b { color:#bbced7; font:700 9px "IBM Plex Mono",monospace; letter-spacing:.1em; }
+.shop-section-heading small { margin-top:3px; color:#5e7686; font-size:7px; }
+.shop-section-heading > span { color:#7e97a5; font:700 9px "IBM Plex Mono",monospace; }
+.skin-shop-list { display:grid; grid-template-columns:repeat(3,1fr); gap:7px; }
+.skin-card { min-height:94px; padding:10px; display:grid; grid-template-columns:26px 1fr; gap:8px; align-items:start; border:1px solid rgba(255,255,255,.08); background:rgba(2,9,17,.58); }
+.skin-card i { width:24px; height:24px; border:3px solid var(--skin); border-radius:50%; background:var(--skin); box-shadow:0 0 12px var(--trail); }
+.skin-card b,.skin-card small,.skin-card span { display:block; }
+.skin-card b { color:#d9e8ed; font-size:9px; }
+.skin-card small { color:#8e6fa7; font:700 6px "IBM Plex Mono",monospace; letter-spacing:.08em; }
+.skin-card span { margin-top:3px; color:#637b89; font-size:7px; }
+.skin-card button { grid-column:1/-1; min-height:28px; border:1px solid rgba(84,245,255,.22); background:rgba(15,45,58,.5); color:#9cb9c5; font-size:8px; cursor:pointer; }
+.skin-card button:disabled { opacity:.55; cursor:not-allowed; }
+.skin-card.is-selected { border-color:var(--trail); }
+.skin-card.is-selected button { color:var(--lime); border-color:rgba(180,255,98,.35); }
+.preview-product-list { display:grid; grid-template-columns:1fr 1fr; gap:7px; }
+.preview-product-list article { padding:11px; display:grid; grid-template-columns:1fr auto; gap:5px 10px; border:1px solid rgba(255,255,255,.09); background:rgba(4,12,20,.6); }
+.preview-product-list b,.preview-product-list small,.preview-product-list span { display:block; }
+.preview-product-list b { margin-top:2px; font-size:9px; }
+.preview-product-list small { color:#9f8745; font-size:7px; }
+.preview-product-list span { margin-top:3px; color:#617988; font-size:7px; }
+.preview-product-list button { min-width:96px; border:1px solid rgba(255,216,90,.25); background:rgba(60,47,12,.32); color:#d6bd67; font-size:8px; cursor:pointer; }
+.preview-product-list button:disabled { opacity:.42; cursor:not-allowed; }
+.rewarded-ad-button { margin-top:8px; width:100%; min-height:45px; border:1px dashed rgba(255,255,255,.12); background:rgba(3,9,15,.42); color:#708491; }
+.rewarded-ad-button span,.rewarded-ad-button small { display:block; }
+.rewarded-ad-button span { font-size:8px; }
+.rewarded-ad-button small { margin-top:3px; color:#4f626e; font-size:7px; }
+.achievement-summary { color:#78909e; font-size:9px; }
+.achievement-list { display:grid; grid-template-columns:1fr 1fr; gap:7px; }
+.achievement-list article { padding:11px; display:grid; grid-template-columns:32px 1fr auto; gap:9px; align-items:center; border:1px solid rgba(255,255,255,.08); background:rgba(2,9,17,.55); opacity:.55; }
+.achievement-list article > span { width:30px; height:30px; display:grid; place-items:center; border:1px solid #617987; color:#617987; font:800 9px "IBM Plex Mono",monospace; }
+.achievement-list b,.achievement-list small { display:block; }
+.achievement-list b { font-size:9px; }
+.achievement-list small { margin-top:3px; color:#657c89; font-size:7px; }
+.achievement-list em { color:#ffd85a; font:700 8px "IBM Plex Mono",monospace; font-style:normal; }
+.achievement-list article.is-unlocked { opacity:1; border-color:rgba(180,255,98,.22); }
+.achievement-list article.is-unlocked > span { border-color:var(--lime); color:var(--lime); box-shadow:0 0 12px rgba(180,255,98,.14); }
 .modal-card, .result-card, .settings-card, .tutorial-card { width: min(420px, calc(100vw - 32px)); padding: 36px; border-radius: 8px; text-align: center; }
 .modal-card h2, .result-card h2 { margin: 6px 0 10px; font: 900 42px "Arial Black", Impact, sans-serif; }
 .modal-card p:not(.eyebrow) { color: var(--muted); font-size: 13px; }
@@ -449,6 +522,11 @@ kbd, .keycap {
 .engagement-result small { color:#8c7b42; font:700 7px "IBM Plex Mono",monospace; }
 .engagement-result b { margin-top:3px; color:var(--yellow); font:800 12px "IBM Plex Mono",monospace; }
 .engagement-result p { grid-column:1/-1; margin:0; color:#8fa2aa; font-size:8px; line-height:1.5; }
+.metagame-result { margin:8px 0; padding:9px 10px; display:grid; grid-template-columns:auto 1fr; gap:10px; align-items:center; border:1px solid rgba(200,137,255,.2); background:rgba(56,25,76,.24); text-align:left; }
+.metagame-result small,.metagame-result b { display:block; }
+.metagame-result small { color:#877197; font:700 7px "IBM Plex Mono",monospace; }
+.metagame-result b { margin-top:3px; color:#ffd85a; font:800 12px "IBM Plex Mono",monospace; }
+.metagame-result p { margin:0; color:#b6a1c5; font-size:8px; line-height:1.45; }
 
 .rankings { margin-top: 14px; display: grid; gap: 5px; }
 .rank-row { padding: 7px 10px; display: grid; grid-template-columns: 38px 1fr auto auto; gap: 10px; align-items: center; border: 1px solid rgba(255,255,255,.07); background: rgba(3,10,18,.45); text-align: left; font: 600 10px "IBM Plex Mono", monospace; }
@@ -694,6 +772,7 @@ body.high-contrast canvas { filter:contrast(1.18) saturate(1.12); }
   .menu-card { max-height: calc(100vh - 86px); overflow-y: auto; }
   .quick-guide, .support-note { display: none; }
   .mode-cards { grid-template-columns: 1fr; }
+  .map-cards { grid-template-columns:repeat(4,1fr); }
   .map-cards button { height: 44px; }
   .mode-card { min-height: 54px; }
   h1 { font-size: 68px; }
@@ -728,6 +807,12 @@ body.high-contrast canvas { filter:contrast(1.18) saturate(1.12); }
   .custom-editor-footer { align-items: flex-start; flex-direction: column; padding: 7px 0; }
   .revive-choice-actions { grid-template-columns: 1fr; }
   .view-teammate-button { top: 78px; right: 12px; min-width: 104px; }
+  .shop-card,.achievement-card { padding:20px 16px; }
+  .skin-shop-list { grid-template-columns:1fr 1fr; }
+  .preview-product-list,.achievement-list { grid-template-columns:1fr; }
+  .capsule-card,.shop-balance { align-items:stretch; grid-template-columns:1fr; flex-direction:column; }
+  .capsule-card button { width:100%; }
+  .sponsor-slot { display:none; }
 }
 
 @media (pointer: coarse), (max-width: 820px) {

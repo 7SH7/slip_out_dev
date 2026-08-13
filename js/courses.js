@@ -213,11 +213,81 @@ const BASE_FLOORS = [
     }
   ];
 
+  // Post-campaign tracks. Track 06 is a mechanic vault that cannot be cleared
+  // by movement alone; Track 07 introduces the optional two-player tether.
+  COURSE_PRESETS.push(
+    {
+      name: '프로토콜 금고', short: '비밀 금고', difficulty: 6, accent: '#35ffc2', secretTrack: true,
+      background: ['#092722', '#031311', '#010908', '#125a4c'],
+      description: '점프·부스터·브레이크 인증을 순서대로 수행해야 열리는 비밀 트랙입니다',
+      brief: '기믹 인증 게이트, 역풍, 펄스 레이저, 숨은 금고',
+      zoneNames: ['은폐 진입', '점프 인증', '부스터 인증', '브레이크 인증', '금고 탈출'],
+      objectives: ['비밀 통로의 첫 신호를 찾으세요', '청록 단말 위에서 점프해 잠금을 해제하세요', '가속 단말을 부스터로 통과하세요', '적색 단말에서 브레이크로 관성을 멈추세요', '세 인증을 마치고 금고 코어를 탈출시키세요'],
+      skillGates: [
+        { id: 'jump', action: 'jump', label: 'JUMP', terminalX: 1660, terminalY: 800, x: 1940, y: 250, w: 44, h: 1100, open: false },
+        { id: 'boost', action: 'boost', label: 'BOOST', terminalX: 3370, terminalY: 800, x: 3690, y: 250, w: 44, h: 1100, open: false },
+        { id: 'brake', action: 'brake', label: 'BRAKE', terminalX: 5180, terminalY: 800, x: 5500, y: 250, w: 44, h: 1100, open: false }
+      ],
+      enemies: [{ x: 2650, y: 480 }, { x: 4400, y: 1120 }, { x: 6350, y: 520 }, { x: 7800, y: 1080 }]
+    },
+    {
+      name: '테더 심연', short: '테더', difficulty: 7, accent: '#ff8aec', tethered: true,
+      background: ['#29102b', '#140716', '#080309', '#672a6d'],
+      description: '둘이 멀어질수록 강하게 당겨지는 테더를 이용하는 협동 코스입니다',
+      brief: '탄성 테더, 쌍갈래 길, 동시 스위치, 심연 점프',
+      zoneNames: ['연결 확인', '쌍갈래 견인', '반동 도약', '동시 정박', '심연 탈출'],
+      objectives: ['둘 사이의 연결 거리를 확인하세요', '서로 다른 길에서 테더 장력을 유지하세요', '당기는 힘으로 넓은 위험 지대를 넘으세요', '동시 스위치를 함께 눌러 봉쇄를 해제하세요', '끊어지지 않고 마지막 심연을 통과하세요'],
+      enemies: [{ x: 2900, y: 450 }, { x: 2900, y: 1150 }, { x: 4800, y: 800 }, { x: 6600, y: 450 }, { x: 6600, y: 1150 }]
+    }
+  );
+  COURSE_FLOORS.push(
+    [
+      { x: 80, y: 300, w: 1900, h: 1000, type: 'safe', zone: 0 },
+      { x: 1940, y: 250, w: 1794, h: 1100, type: 'ice', zone: 1 },
+      { x: 3690, y: 250, w: 1854, h: 1100, type: 'black', zone: 2 },
+      { x: 5500, y: 250, w: 1780, h: 1100, type: 'ice', zone: 3 },
+      { x: 7240, y: 180, w: 1280, h: 1240, type: 'black', zone: 4 }
+    ],
+    [
+      { x: 80, y: 300, w: 2100, h: 1000, type: 'safe', zone: 0 },
+      { x: 2100, y: 170, w: 1750, h: 560, type: 'ice', zone: 1 }, { x: 2100, y: 870, w: 1750, h: 560, type: 'ice', zone: 1 },
+      { x: 2170, y: 650, w: 360, h: 300, type: 'safe', zone: 1 },
+      { x: 3780, y: 310, w: 900, h: 980, type: 'black', zone: 2 },
+      { x: 4600, y: 170, w: 1700, h: 560, type: 'ice', zone: 2 }, { x: 4600, y: 870, w: 1700, h: 560, type: 'ice', zone: 2 },
+      { x: 5450, y: 650, w: 360, h: 300, type: 'safe', zone: 2 },
+      { x: 6220, y: 280, w: 1100, h: 1040, type: 'black', zone: 3 },
+      { x: 7240, y: 140, w: 1280, h: 1320, type: 'ice', zone: 4 }
+    ]
+  );
+  COURSE_HOLES.push(
+    [{ kind: 'circle', x: 1100, y: 500, r: 105 }, { kind: 'circle', x: 2800, y: 1080, r: 115 }, { kind: 'circle', x: 4550, y: 520, r: 120 }, { kind: 'circle', x: 6300, y: 1080, r: 125 }, { kind: 'circle', x: 7900, y: 450, r: 120 }],
+    [{ kind: 'rect', x: 2700, y: 690, w: 360, h: 220 }, { kind: 'circle', x: 4450, y: 800, r: 145 }, { kind: 'rect', x: 5900, y: 690, w: 260, h: 220 }, { kind: 'circle', x: 6800, y: 800, r: 150 }, { kind: 'circle', x: 7900, y: 1180, r: 115 }]
+  );
+  COURSE_HAZARDS.push(
+    {
+      winds: [{ x: 2200, y: 300, w: 1100, h: 1000, dirX: -.35, dirY: 1, strength: 330 }, { x: 5700, y: 300, w: 1100, h: 1000, dirX: .35, dirY: -1, strength: 390 }],
+      shockwaves: [{ x: 2700, y: 800, period: 2.1, maxRadius: 510, width: 23, phase: .4 }, { x: 6250, y: 800, period: 1.75, maxRadius: 540, width: 26, phase: 1.1 }],
+      lasers: [{ x1: 4300, y1: 270, x2: 4900, y2: 1330, period: 1.9, onFor: .95, phase: .3 }, { x1: 7450, y1: 200, x2: 8150, y2: 1400, period: 1.55, onFor: .78, phase: .8 }],
+      bumpers: [{ x: 3000, y: 500, r: 54 }, { x: 4700, y: 1100, r: 56 }, { x: 6500, y: 500, r: 58 }],
+      rotors: [{ x: 2350, y: 800, length: 390, width: 28, speed: 2.2, angle: .3 }, { x: 4200, y: 800, length: 430, width: 29, speed: -2.35, angle: 1 }, { x: 6100, y: 800, length: 450, width: 30, speed: 2.5, angle: .6 }],
+      movers: [], gates: [], launchers: [{ x: 7000, y: 300, dirX: 0, dirY: 1, period: 1.05, last: 0 }], pillars: [], collapse: makeTiles(7600, 510, 3, 3), boostPads: [], slowPads: []
+    },
+    {
+      winds: [{ x: 2300, y: 210, w: 1300, h: 1180, dirX: 1, dirY: 0, strength: 350 }, { x: 4800, y: 210, w: 1250, h: 1180, dirX: -.25, dirY: -1, strength: 380 }],
+      shockwaves: [{ x: 4200, y: 800, period: 1.9, maxRadius: 560, width: 25, phase: .2 }, { x: 6800, y: 800, period: 1.55, maxRadius: 590, width: 28, phase: .8 }],
+      lasers: [{ x1: 3300, y1: 190, x2: 3300, y2: 1410, period: 1.9, onFor: .9, phase: .4 }, { x1: 5750, y1: 190, x2: 5750, y2: 1410, period: 1.65, onFor: .78, phase: 1.1 }, { x1: 7700, y1: 170, x2: 8300, y2: 1390, period: 1.45, onFor: .7, phase: .3 }],
+      bumpers: [{ x: 2700, y: 450, r: 58 }, { x: 2700, y: 1150, r: 58 }, { x: 5200, y: 450, r: 60 }, { x: 5200, y: 1150, r: 60 }],
+      rotors: [{ x: 3950, y: 800, length: 470, width: 31, speed: 2.55, angle: .2 }, { x: 6500, y: 800, length: 490, width: 32, speed: -2.7, angle: .9 }],
+      movers: [], gates: [], launchers: [{ x: 6100, y: 300, dirX: 0, dirY: 1, period: .9, last: 0 }], pillars: [], collapse: makeTiles(7400, 500, 4, 3), boostPads: [{ x: 3500, y: 650, w: 190, h: 300, dirX: 1, dirY: 0 }], slowPads: []
+    }
+  );
+
   const copyList = list => list.map(item => ({ ...item }));
   let floors = [], holes = [], boostPads = [], slowPads = [], checkpoints = [];
   let pillars = [], rotors = [], movers = [], gates = [], launchers = [], collapseTiles = [];
   let winds = [], shockwaves = [], lasers = [], bumpers = [];
   let coopGates = [];
+  let skillGates = [];
   let exit = { ...BASE_EXIT };
   let currentCourse = COURSE_PRESETS[0];
   let selectedCustomMap = null;
@@ -228,7 +298,9 @@ const BASE_FLOORS = [
     { pillars: 8, rotors: 3, movers: 3, gates: 2, launchers: 2, collapse: 8 },
     { pillars: 9, rotors: 3, movers: 4, gates: 2, launchers: 3, collapse: 10 },
     { pillars: 10, rotors: 4, movers: 5, gates: 3, launchers: 4, collapse: 12 },
-    { pillars: 10, rotors: 4, movers: 5, gates: 3, launchers: 4, collapse: 12 }
+    { pillars: 10, rotors: 4, movers: 5, gates: 3, launchers: 4, collapse: 12 },
+    { pillars: 8, rotors: 3, movers: 3, gates: 1, launchers: 3, collapse: 10 },
+    { pillars: 8, rotors: 3, movers: 4, gates: 1, launchers: 3, collapse: 12 }
   ];
 
   function configureCourse(index) {
@@ -251,9 +323,10 @@ const BASE_FLOORS = [
     winds = copyList(extras.winds); shockwaves = copyList(extras.shockwaves);
     lasers = copyList(extras.lasers); bumpers = copyList(extras.bumpers);
     coopGates = [];
+    skillGates = copyList(currentCourse.skillGates || []);
     exit = { ...BASE_EXIT };
     document.documentElement.style.setProperty('--map-accent', currentCourse.accent);
-    if (ui.mapDifficulty) ui.mapDifficulty.textContent = `난이도 ${currentCourse.difficulty} / 5`;
+    if (ui.mapDifficulty) ui.mapDifficulty.textContent = `난이도 ${currentCourse.difficulty} / 7`;
     if (ui.mapDescription) ui.mapDescription.textContent = currentCourse.description;
     if (ui.mapBriefName) ui.mapBriefName.textContent = currentCourse.name.toUpperCase();
     if (ui.mapBriefDescription) ui.mapBriefDescription.textContent = currentCourse.brief;
@@ -263,7 +336,7 @@ const BASE_FLOORS = [
   function configureCustomCourse(mapOrCode) {
     const generated = CustomMapStore.generate(mapOrCode);
     const map = generated.map;
-    const difficultyIndex = clamp(map.difficulty - 1, 0, COURSE_PRESETS.length - 1);
+    const difficultyIndex = clamp(map.difficulty - 1, 0, 4);
     const preset = COURSE_PRESETS[difficultyIndex];
     const hazard = generated.hazards;
     selectedMap = difficultyIndex;
@@ -295,6 +368,7 @@ const BASE_FLOORS = [
     lasers = copyList(hazard.lasers);
     bumpers = copyList(hazard.bumpers);
     coopGates = [];
+    skillGates = [];
     exit = { ...generated.exit };
     document.documentElement.style.setProperty('--map-accent', currentCourse.accent);
     if (ui.mapDifficulty) ui.mapDifficulty.textContent = `CUSTOM · 난이도 ${map.difficulty}`;
@@ -326,6 +400,7 @@ const BASE_FLOORS = [
     pillars = []; rotors = []; movers = []; gates = []; launchers = []; collapseTiles = [];
     winds = []; shockwaves = []; lasers = []; bumpers = [];
     coopGates = [];
+    skillGates = [];
     exit = { x: 2050, y: 800, r: 118 };
     document.documentElement.style.setProperty('--map-accent', currentCourse.accent);
     if (ui.mapValue) ui.mapValue.textContent = 'TR';

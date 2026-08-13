@@ -117,7 +117,7 @@
 
   function mapKey(options) {
     if (options.customCode) return `custom:${String(options.customCode).slice(0, 16)}`;
-    return `course:${clampValue(Number(options.mapIndex) || 0, 0, 4)}:${options.mode || 'normal'}`;
+    return `course:${clampValue(Number(options.mapIndex) || 0, 0, 6)}:${options.mode || 'normal'}`;
   }
 
   function beginRun(options = {}) {
@@ -210,7 +210,7 @@
     const summary = {
       xpEarned, totalXp: state.xp, medal, newGhost, modifier: MODIFIERS[activeRun.modifier], daily: copy(activeRun.daily),
       collectibles: activeRun.collectibles, weekly: copy(state.weekly), replayFrames: activeRun.tail.slice(),
-      customCode: activeRun.customCode, deaths: activeRun.deaths.slice()
+      customCode: activeRun.customCode, deaths: activeRun.deaths.slice(), brakesUsed: activeRun.brakesUsed
     };
     replay = { frames: activeRun.tail.slice(), time: 0, duration: activeRun.tail.length ? activeRun.tail.at(-1)[0] - activeRun.tail[0][0] : 0, active: false };
     activeRun = null; persist();
@@ -240,6 +240,7 @@
     if (!replay?.frames?.length) return null;
     return interpolateFrames(replay.frames, replay.frames[0][0] + replay.time);
   }
+  function replayData() { return replay ? copy(replay.frames || []) : []; }
 
   function isFavorite(code) { return state.favorites.includes(String(code)); }
   function toggleFavorite(code) {
@@ -268,7 +269,7 @@
   applySettings();
   global.EngagementStore = Object.freeze({
     VERSION, MODIFIERS, COSMETICS, dailyChallenge, medalFor, beginRun, runContext, sample, recordDeath, recordEvent, finishRun,
-    ghostFrame, hasReplay, startReplay, tickReplay, replayFrame,
+    ghostFrame, hasReplay, startReplay, tickReplay, replayFrame, replayData,
     isFavorite, toggleFavorite, analytics, weeklyMissions, profile, selectedCosmetic, selectCosmetic,
     settings, setSetting, applySettings, modifier, randomModifier, resetForTests
   });
